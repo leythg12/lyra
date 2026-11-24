@@ -119,3 +119,40 @@ create, `PATCH` and refresh reshuffle.
   - `server_keys`: HMAC key, used when `UPLOAD_TOKEN_SECRET` is unset.
   - `change_retention`: per-user prune watermark.
 - `library_revision` is `max(max change seq, prune watermark)`, so it never goes backwards.
+
+## Agent 3 (Player / lyra-core) — additive notes and requests
+
+### CR-PL-1: internal settings keys `player.state` and `player.queue`
+lyra-core persists resume state in the `settings` table under two keys that are *not* part of
+`DEFAULT_SETTINGS` (and are filtered out of `GET/PATCH /api/settings`):
+`player.state` = `{version,context,index,track_id,position_ms,state,queue_length,saved_at}` (small,
+written every 10 s while playing and on every change) and `player.queue` = `string[]` of track ids
+(written only when the queue changes, to spare the SD card). No schema change.
+
+### CR-PL-2: `local_api_pin` config key
+`lyra.config.load_config()` does not read `local_api_pin`. lyra-core reads it itself from
+`config.extra["local_api_pin"]`, env `LYRA_LOCAL_API_PIN`, or `[lyra] local_api_pin` in lyra.conf.
+Request (Chief Architect): optionally add a `local_api_pin: str | None` field to `Config`.
+Behaviour: PIN required for LAN requests except `GET /api/status` and static files; loopback
+(lyra-sync, CLI) is exempt.
+
+### CR-PL-3: additive response fields (local API)
+* `/api/status`: `device` also carries `claim_expires_at`, `owner_name`, `last_sync_result`,
+  `registered`, `registration_error` (from `sync_state`); top-level `local_api:{pin_required}`.
+  `device.name` = `sync_state.device_name` (cloud) else setting `device.name`.
+* `PlayerState` also carries `mpd_connected: bool`.
+* `GET /api/albums` items carry `artwork_track_id`; playlists carry `has_artwork`.
+* New `GET /api/player/queue` → `{context,index,items:Track[]}`.
+* Error codes beyond the cloud list: `mpd_unavailable` (503) and the Bluetooth codes
+  (`invalid_address` 422, `device_not_found` 404, `adapter_unavailable` 503, `pairing_failed` /
+  `connection_failed` 409). Rejected `Host` header → 421 `forbidden` (DNS-rebinding defence).
+
+### CR-PL-4: `start_index` semantics
+`start_index` (local `POST /api/player/play`, cloud `play_playlist`) is the position in the
+playlist's **full** stored order (unavailable entries included). If that entry is unavailable,
+playback starts at the next available one.
+
+### CR-SYNC-4: done
+On every m3u8 export (incl. `POST /api/internal/library-changed`), exports of playlists that no
+longer exist are moved to `playlists/deleted/` under `sync.deletion_policy=keep` and deleted under
+`mirror` (applies to local and cloud playlists alike).
