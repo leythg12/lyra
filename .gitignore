@@ -1,0 +1,14 @@
+﻿node_modules/
+.wrangler/
+dist/
+__pycache__/
+*.pyc
+.venv/
+.dev.vars
+*.img
+*.img.xz
+deploy/
+work/
+.claude/worktrees/
+coverage/
+
