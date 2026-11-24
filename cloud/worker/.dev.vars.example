@@ -1,0 +1,9 @@
+# Copy to .dev.vars for `wrangler dev` (never commit .dev.vars).
+# Leave the R2_* values empty to use binding mode (uploads streamed through the local Worker),
+# which is what you want for local development with the simulated R2 bucket.
+ALLOW_SIGNUP=true
+R2_ACCOUNT_ID=
+R2_ACCESS_KEY_ID=
+R2_SECRET_ACCESS_KEY=
+# Optional fixed HMAC key for binding-mode part URLs (otherwise generated and stored in D1).
+UPLOAD_TOKEN_SECRET=

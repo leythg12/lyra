@@ -1,0 +1,8 @@
+Discovery started
+[CHG] Controller DC:A6:32:01:02:03 Discovering: yes
+[NEW] Device 2C:41:A1:55:66:77 LE-Bose QC45
+[NEW] Device 5A:3F:21:9C:0D:7E 5A-3F-21-9C-0D-7E
+[CHG] Device 2C:41:A1:55:66:77 RSSI: -71
+[NEW] Device 4C:87:5D:12:34:56 JBL Flip 5
+[DEL] Device 5A:3F:21:9C:0D:7E 5A-3F-21-9C-0D-7E
+[CHG] Controller DC:A6:32:01:02:03 Discovering: no

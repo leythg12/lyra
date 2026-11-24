@@ -1,0 +1,9 @@
+Controller DC:A6:32:01:02:03 (public)
+	Name: lyra
+	Alias: lyra
+	Class: 0x00000000 (0)
+	Powered: no
+	PowerState: off-blocked
+	Discoverable: no
+	Pairable: yes
+	Discovering: no

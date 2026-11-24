@@ -1,0 +1,42 @@
+# pi-gen configuration for LYRA OS (sourced by pi-gen's build.sh / build-docker.sh).
+# deployment/image-builder/build.sh copies this file into the pi-gen checkout; variables already
+# set in the environment (LYRA_*) override the defaults below.
+
+IMG_NAME="lyra-os"
+PI_GEN_RELEASE="LYRA OS"
+
+# Debian release: trixie (default, Raspberry Pi OS 13) or bookworm (fallback, Pi OS 12).
+# build.sh checks out the matching pinned pi-gen tag for the release.
+RELEASE="${LYRA_RELEASE:-trixie}"
+
+# Lite system (stages 0-2) + LYRA. Only stage-lyra exports an image (build.sh puts SKIP_IMAGES in stage2).
+STAGE_LIST="stage0 stage1 stage2 stage-lyra"
+
+TARGET_HOSTNAME="lyra"
+
+# First (admin) user. No password => the account is locked, i.e. no console/SSH login until the
+# owner sets a user + password/SSH key with Raspberry Pi Imager's OS customisation (which renames
+# this user on first boot). The music appliance itself needs no login at all.
+FIRST_USER_NAME="lyra-admin"
+# FIRST_USER_PASS is intentionally unset.
+DISABLE_FIRST_BOOT_USER_RENAME=0
+
+# SSH is off unless enabled in Imager (or LYRA_ENABLE_SSH=1 at build time).
+ENABLE_SSH="${LYRA_ENABLE_SSH:-0}"
+if [ -n "${LYRA_SSH_PUBKEY:-}" ]; then
+    PUBKEY_SSH_FIRST_USER="${LYRA_SSH_PUBKEY}"
+    PUBKEY_ONLY_SSH=1
+fi
+
+# trixie: cloud-init applies Raspberry Pi Imager's customisation (user, Wi-Fi, SSH, locale).
+ENABLE_CLOUD_INIT=1
+
+LOCALE_DEFAULT="${LYRA_LOCALE:-en_GB.UTF-8}"
+KEYBOARD_KEYMAP="${LYRA_KEYMAP:-gb}"
+KEYBOARD_LAYOUT="${LYRA_KEYBOARD_LAYOUT:-English (UK)}"
+TIMEZONE_DEFAULT="${LYRA_TIMEZONE:-Etc/UTC}"
+# WLAN country: leave unset for a generic image (set in Imager or in lyra-wifi.txt).
+if [ -n "${LYRA_WPA_COUNTRY:-}" ]; then WPA_COUNTRY="${LYRA_WPA_COUNTRY}"; fi
+
+DEPLOY_COMPRESSION="xz"
+COMPRESSION_LEVEL=6

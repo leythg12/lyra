@@ -1,0 +1,13 @@
+Device 2C:41:A1:55:66:77 (public)
+	Name: LE-Bose QC45
+	Alias: LE-Bose QC45
+	Class: 0x00240418 (2360344)
+	Icon: audio-headphones
+	Paired: no
+	Bonded: no
+	Trusted: no
+	Blocked: no
+	Connected: no
+	LegacyPairing: no
+	RSSI: -71
+	TxPower: 0

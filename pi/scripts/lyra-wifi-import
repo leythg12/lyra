@@ -1,0 +1,175 @@
+#!/bin/bash
+# lyra-wifi-import - turn /boot/firmware/lyra-wifi.txt into a NetworkManager connection.
+#
+# Run by lyra-wifi-import.service BEFORE NetworkManager starts, so the keyfile is generated with
+# `nmcli --offline` (no daemon needed) or, if that is unavailable, written directly in the
+# NetworkManager keyfile format. Then the WLAN country is set and the source file is shredded.
+#
+# File format (UTF-8, CRLF tolerated, '#' comments):  ssid=...  psk=...  country=FR  hidden=no
+# The PSK is never printed.
+#
+# Test hooks (environment): LYRA_WIFI_FILE, LYRA_NM_DIR, LYRA_NM_STATE, LYRA_CMDLINE,
+# LYRA_WIFI_NO_NMCLI=1 (force the built-in keyfile writer), LYRA_WIFI_NO_RADIO=1 (skip iw/rfkill).
+set -euo pipefail
+umask 077
+
+log() { echo "lyra-wifi-import: $*"; }
+die() { echo "lyra-wifi-import: ERROR: $*" >&2; exit 1; }
+
+FILE="${LYRA_WIFI_FILE:-}"
+if [ -z "$FILE" ]; then
+    for f in /boot/firmware/lyra-wifi.txt /boot/lyra-wifi.txt; do
+        if [ -f "$f" ]; then FILE="$f"; break; fi
+    done
+fi
+[ -n "$FILE" ] && [ -f "$FILE" ] || { log "no lyra-wifi.txt found, nothing to do"; exit 0; }
+
+NM_DIR="${LYRA_NM_DIR:-/etc/NetworkManager/system-connections}"
+NM_STATE="${LYRA_NM_STATE:-/var/lib/NetworkManager/NetworkManager.state}"
+if [ -n "${LYRA_CMDLINE:-}" ]; then CMDLINE="$LYRA_CMDLINE"
+elif [ -f /boot/firmware/cmdline.txt ]; then CMDLINE=/boot/firmware/cmdline.txt
+else CMDLINE=/boot/cmdline.txt; fi
+
+remove_source() {
+    if command -v shred >/dev/null 2>&1; then
+        shred -u -z -n 1 "$FILE" 2>/dev/null || rm -f "$FILE"
+    else
+        rm -f "$FILE"
+    fi
+    sync
+}
+
+# ---- parse -----------------------------------------------------------------------------------
+SSID="" PSK="" COUNTRY="" HIDDEN="no"
+first=1
+while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    if [ "$first" = 1 ]; then line="${line#$'\xef\xbb\xbf'}"; first=0; fi   # UTF-8 BOM (Notepad)
+    case "$line" in ''|'#'*|';'*) continue ;; esac
+    case "$line" in *=*) ;; *) continue ;; esac
+    key="${line%%=*}"
+    value="${line#*=}"
+    key="$(printf '%s' "$key" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+    # strip one pair of surrounding quotes
+    if [ "${#value}" -ge 2 ]; then
+        case "$value" in \"*\") value="${value:1:${#value}-2}" ;; \'*\') value="${value:1:${#value}-2}" ;; esac
+    fi
+    case "$key" in
+        ssid) SSID="$value" ;;
+        psk|password|pass) PSK="$value" ;;
+        country) COUNTRY="$(printf '%s' "$value" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')" ;;
+        hidden) HIDDEN="$(printf '%s' "$value" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" ;;
+        *) log "ignoring unknown key '$key'" ;;
+    esac
+done < "$FILE"
+
+if [ -z "$SSID" ]; then
+    log "lyra-wifi.txt has no ssid= line; leaving it in place so it can be fixed"
+    exit 1
+fi
+ssid_len=$(printf '%s' "$SSID" | wc -c)
+[ "$ssid_len" -le 32 ] || die "ssid longer than 32 bytes"
+if [ -n "$PSK" ]; then
+    psk_len=${#PSK}
+    if ! { [ "$psk_len" -ge 8 ] && [ "$psk_len" -le 63 ]; } && ! [[ "$PSK" =~ ^[0-9A-Fa-f]{64}$ ]]; then
+        die "psk must be 8-63 characters (or 64 hex digits)"
+    fi
+fi
+if [ -n "$COUNTRY" ] && ! [[ "$COUNTRY" =~ ^[A-Z]{2}$ ]]; then
+    log "invalid country '$COUNTRY' ignored (expected two letters, e.g. FR)"
+    COUNTRY=""
+fi
+case "$HIDDEN" in yes|true|1|on) HIDDEN=yes ;; *) HIDDEN=no ;; esac
+
+# ---- connection ------------------------------------------------------------------------------
+safe_name="$(printf '%s' "$SSID" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-40)"
+TARGET="$NM_DIR/lyra-${safe_name}.nmconnection"
+mkdir -p "$NM_DIR"
+TMP="$(mktemp "$NM_DIR/.lyra-wifi.XXXXXX")"
+trap 'rm -f "$TMP"' EXIT
+
+keyfile_escape() {  # GKeyFile string escaping
+    local s="$1"
+    s="${s//\\/\\\\}"
+    case "$s" in ' '*) s="\\s${s:1}" ;; esac
+    printf '%s' "$s"
+}
+
+write_keyfile() {
+    {
+        echo "[connection]"
+        echo "id=$(keyfile_escape "$SSID")"
+        echo "uuid=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || python3 -c 'import uuid;print(uuid.uuid4())')"
+        echo "type=wifi"
+        echo "autoconnect=true"
+        echo "autoconnect-priority=10"
+        echo "autoconnect-retries=0"
+        echo
+        echo "[wifi]"
+        echo "mode=infrastructure"
+        echo "ssid=$(keyfile_escape "$SSID")"
+        echo "hidden=$([ "$HIDDEN" = yes ] && echo true || echo false)"
+        echo "powersave=2"
+        echo
+        if [ -n "$PSK" ]; then
+            echo "[wifi-security]"
+            echo "key-mgmt=wpa-psk"
+            echo "psk=$(keyfile_escape "$PSK")"
+            echo
+        fi
+        echo "[ipv4]"
+        echo "method=auto"
+        echo
+        echo "[ipv6]"
+        echo "addr-gen-mode=default"
+        echo "method=auto"
+    } > "$TMP"
+}
+
+generated=""
+if [ "${LYRA_WIFI_NO_NMCLI:-0}" != 1 ] && command -v nmcli >/dev/null 2>&1; then
+    args=(--offline connection add type wifi con-name "$SSID" ssid "$SSID"
+          connection.autoconnect yes connection.autoconnect-priority 10 connection.autoconnect-retries 0
+          wifi.hidden "$HIDDEN" wifi.powersave 2 ipv4.method auto ipv6.method auto)
+    if [ -n "$PSK" ]; then args+=(wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$PSK"); fi
+    if nmcli "${args[@]}" > "$TMP" 2>/dev/null && grep -q '^\[connection\]' "$TMP"; then
+        generated="nmcli --offline"
+    fi
+fi
+if [ -z "$generated" ]; then
+    write_keyfile
+    generated="built-in keyfile writer"
+fi
+chmod 0600 "$TMP"
+mv -f "$TMP" "$TARGET"
+trap - EXIT
+log "created NetworkManager connection '$SSID' ($generated) -> $TARGET"
+
+# ---- WLAN country / radio --------------------------------------------------------------------
+if [ -n "$COUNTRY" ]; then
+    if [ -f "$CMDLINE" ]; then
+        current="$(head -n1 "$CMDLINE")"
+        cleaned="$(printf '%s' "$current" | sed -E 's/(^| )cfg80211\.ieee80211_regdom=[^ ]*//g; s/^ +//')"
+        printf '%s cfg80211.ieee80211_regdom=%s\n' "$cleaned" "$COUNTRY" > "$CMDLINE.lyra-tmp"
+        mv -f "$CMDLINE.lyra-tmp" "$CMDLINE"
+    fi
+    if [ "${LYRA_WIFI_NO_RADIO:-0}" != 1 ] && command -v iw >/dev/null 2>&1; then
+        iw reg set "$COUNTRY" || true
+    fi
+    log "WLAN country set to $COUNTRY"
+fi
+if [ "${LYRA_WIFI_NO_RADIO:-0}" != 1 ] && command -v rfkill >/dev/null 2>&1; then
+    rfkill unblock wifi || true
+fi
+# Raspberry Pi OS images built without a country ship WirelessEnabled=false.
+mkdir -p "$(dirname "$NM_STATE")"
+if [ -f "$NM_STATE" ] && grep -q '^WirelessEnabled=' "$NM_STATE"; then
+    sed -i 's/^WirelessEnabled=.*/WirelessEnabled=true/' "$NM_STATE"
+elif [ -f "$NM_STATE" ] && grep -q '^\[main\]' "$NM_STATE"; then
+    sed -i '/^\[main\]/a WirelessEnabled=true' "$NM_STATE"
+else
+    printf '[main]\nWirelessEnabled=true\n' >> "$NM_STATE"
+fi
+
+remove_source
+log "removed $FILE"

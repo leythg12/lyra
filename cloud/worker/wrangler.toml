@@ -1,0 +1,60 @@
+# LYRA Cloud Worker — serves the LYRA Web SPA (Workers Static Assets) and the /api/v1 API.
+# Setup / deploy steps: deployment/cloudflare/README.md. Design notes: docs/CLOUD.md.
+
+name = "lyra"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+# nodejs_compat is NOT needed: the Worker only uses Web APIs (WebCrypto, Streams, fetch).
+
+workers_dev = true
+
+# --- Custom domain ---------------------------------------------------------------------
+# music.leyth.dev must be a hostname inside a zone (leyth.dev) on the same Cloudflare account.
+# Uncomment after `wrangler login` and before the production deploy (see deployment/cloudflare/README.md):
+# routes = [
+#   { pattern = "music.leyth.dev", custom_domain = true }
+# ]
+
+# --- Static assets (LYRA Web build output) ---------------------------------------------
+# Build it first: `npm --prefix web run build` (produces web/dist).
+[assets]
+directory = "../../web/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+# --- D1 --------------------------------------------------------------------------------
+[[d1_databases]]
+binding = "DB"
+database_name = "lyra-db"
+# REPLACE with the id printed by `npx wrangler d1 create lyra-db` before deploying.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "../migrations"
+
+# --- R2 --------------------------------------------------------------------------------
+[[r2_buckets]]
+binding = "MUSIC"
+bucket_name = "lyra-music"
+
+# --- Cron: cleanup (claim codes, commands, uploads, sessions, rate limits, change log) --
+[triggers]
+crons = ["*/15 * * * *"]
+
+# --- Plain configuration -----------------------------------------------------------------
+[vars]
+ALLOW_SIGNUP = "false"
+MAX_UPLOAD_BYTES = "1073741824"          # 1 GiB
+PUBLIC_URL = "https://music.leyth.dev"   # used for claim_url
+R2_BUCKET_NAME = "lyra-music"            # must equal bucket_name above (used for presigned URLs)
+
+# --- Secrets (NEVER put them here; use `npx wrangler secret put <NAME>`) -----------------
+# R2_ACCOUNT_ID         Cloudflare account id (presigned upload mode)
+# R2_ACCESS_KEY_ID      R2 API token access key id, scoped to bucket lyra-music (Object Read & Write)
+# R2_SECRET_ACCESS_KEY  R2 API token secret access key
+#   -> presigned mode is active only when all three are set; otherwise binding mode
+#      (part bodies are streamed through the Worker).
+# UPLOAD_TOKEN_SECRET   optional: HMAC key for binding-mode part URLs. When unset, a random key is
+#                       generated once and stored in D1 (table server_keys).
+
+[observability]
+enabled = true

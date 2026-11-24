@@ -1,13 +1,12 @@
-{
+﻿{
   "name": "lyra",
   "private": true,
   "version": "1.0.0",
-  "description": "LYRA — offline-first personal music ecosystem for Raspberry Pi",
-  "workspaces": ["shared/api-types", "cloud/worker", "web"],
+  "description": "LYRA - offline-first personal music ecosystem for Raspberry Pi",
   "scripts": {
-    "test": "npm run test --workspaces --if-present && python -m unittest discover -s pi/tests -t pi",
-    "build:web": "npm run build -w web",
-    "dev:cloud": "npm run dev -w cloud/worker",
-    "deploy": "npm run build -w web && npm run deploy -w cloud/worker"
+    "test": "npm --prefix cloud/worker test && npm --prefix web test && python -m unittest discover -s pi/tests -t pi",
+    "build:web": "npm --prefix web run build",
+    "dev:cloud": "npm --prefix cloud/worker run dev",
+    "deploy": "npm --prefix web run build && npm --prefix cloud/worker run deploy"
   }
 }

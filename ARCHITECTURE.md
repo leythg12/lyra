@@ -51,7 +51,7 @@ offline for weeks without affecting browsing or playback.
 | Frontend hosting | **Workers Static Assets** in the same Worker | Same origin as API ⇒ first-party cookies, no CORS, one deployment. Pages not needed. |
 | Queues / Durable Objects | **Not used** | Polling heartbeat (15 s) is enough for one-to-few devices; avoids extra infra. Revisit if >100 devices. |
 | Frontend | React 18 + Vite + TypeScript, React Router, `@dnd-kit` for reordering, `music-metadata` for in-browser tag extraction, `hash-wasm` for streaming SHA-256 | No UI framework: custom LYRA design system (CSS variables). |
-| Monorepo | npm workspaces: `shared/api-types`, `cloud/worker`, `web`. Python under `pi/`. | |
+| Monorepo | Independent npm packages `cloud/worker` and `web` (each with its own `node_modules`); both import `shared/api-types/src` through a TS path alias `@lyra/api-types`. Python under `pi/`. | npm workspaces rejected: the dev drive is exFAT (no symlinks), and independent packages also keep the Worker bundle free of web deps. |
 
 ## 3. Repository layout (justified deviations from the suggested structure)
 

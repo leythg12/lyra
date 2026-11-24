@@ -1,0 +1,13 @@
+[all]
+# ---- LYRA: headless music appliance (Raspberry Pi 4 Model B, 1 GB) ----
+# Minimum GPU memory: no desktop, no camera, no video decode. On the Pi 4 this selects the
+# cut-down firmware (start4cd.elf), which still drives an HDMI console if a screen is plugged in.
+gpu_mem=16
+# Do not probe for cameras / DSI displays (saves boot time and the related driver memory).
+camera_auto_detect=0
+display_auto_detect=0
+disable_splash=1
+# HDMI stays optional: nothing forces hotplug, so HDMI is only enabled when a screen is
+# connected at boot. install.sh comments out `dtoverlay=vc4-kms-v3d` (the KMS GPU driver and its
+# CMA reservation are useless on a headless box); the firmware framebuffer keeps the console.
+# Bluetooth and Wi-Fi stay enabled: no disable-bt / disable-wifi overlays, no UART remapping.

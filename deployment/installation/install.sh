@@ -1,0 +1,437 @@
+#!/bin/bash
+# LYRA OS installer for Raspberry Pi OS Lite 64-bit (trixie; bookworm supported).
+#
+#   sudo ./deployment/installation/install.sh            # on a Pi, from a repo checkout
+#   install.sh --image --src /var/tmp/lyra-src           # inside the pi-gen chroot (image build)
+#   install.sh --update --src <dir>                      # used by update.sh
+#
+# Idempotent: safe to run again at any time. Never touches the contents of /var/lib/lyra
+# (music, database, device identity) beyond creating missing directories.
+#
+# Options:
+#   --src DIR          repository root (default: two levels above this script)
+#   --image            image-build mode: no service start/stop, no firstboot (every flashed
+#                      card must create its OWN identity), no runtime sysctl/hostnamectl
+#   --update           keep hostname, do not start services (update.sh restarts them)
+#   --no-apt           do not install/purge packages
+#   --no-start         do not start services at the end
+#   --hostname NAME    hostname to set (default: lyra)
+#   --keep-hostname    leave the hostname alone
+#   --keep-kms         keep dtoverlay=vc4-kms-v3d enabled in config.txt
+#   --force            continue on an unsupported architecture / OS release
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SRC="$(cd "$SCRIPT_DIR/../.." && pwd)"
+IMAGE=0 UPDATE=0 NO_APT=0 NO_START=0 FORCE=0 KEEP_KMS=0
+HOSTNAME_WANTED="lyra" KEEP_HOSTNAME=0
+LYRA_USER=lyra
+PREFIX=/opt/lyra
+LIBDIR=/usr/local/lib/lyra
+STATE=/var/lib/lyra
+MANIFEST=/etc/lyra/installed-files
+REBOOT_NEEDED=0
+
+log()  { echo "[lyra-install] $*"; }
+warn() { echo "[lyra-install] WARNING: $*" >&2; }
+die()  { echo "[lyra-install] ERROR: $*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --src) SRC="$(cd "$2" && pwd)"; shift ;;
+        --image) IMAGE=1; NO_START=1 ;;
+        --update) UPDATE=1; NO_START=1; KEEP_HOSTNAME=1 ;;
+        --no-apt) NO_APT=1 ;;
+        --no-start) NO_START=1 ;;
+        --hostname) HOSTNAME_WANTED="$2"; shift ;;
+        --keep-hostname) KEEP_HOSTNAME=1 ;;
+        --keep-kms) KEEP_KMS=1 ;;
+        --force) FORCE=1 ;;
+        -h|--help) sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) die "unknown option: $1" ;;
+    esac
+    shift
+done
+
+[ "$(id -u)" = 0 ] || die "run as root (sudo $0)"
+[ -f "$SRC/pi/lyra/__init__.py" ] || die "LYRA sources not found in $SRC (use --src)"
+
+# ---- platform checks ---------------------------------------------------------------------------
+check_platform() {
+    local arch
+    arch="$(dpkg --print-architecture 2>/dev/null || uname -m)"
+    case "$arch" in
+        arm64|aarch64) ;;
+        *) [ "$FORCE" = 1 ] && warn "architecture $arch is not arm64" || die "architecture $arch is not arm64 (Raspberry Pi OS Lite 64-bit required; --force to override)" ;;
+    esac
+    # shellcheck disable=SC1091
+    . /etc/os-release
+    case "${VERSION_CODENAME:-}" in
+        trixie|bookworm) log "OS: ${PRETTY_NAME:-$VERSION_CODENAME} ($arch)" ;;
+        *) [ "$FORCE" = 1 ] && warn "untested OS release '${VERSION_CODENAME:-?}'" || die "unsupported OS release '${VERSION_CODENAME:-?}' (trixie or bookworm expected; --force to override)" ;;
+    esac
+    CODENAME="${VERSION_CODENAME:-unknown}"
+}
+
+if [ -d /boot/firmware ]; then BOOT=/boot/firmware; else BOOT=/boot; fi
+
+# ---- helpers -----------------------------------------------------------------------------------
+record() { mkdir -p "$(dirname "$MANIFEST")"; echo "$1" >> "$MANIFEST"; }
+
+# install_file <path relative to repo> <destination> <mode>   (source MUST exist)
+install_file() {
+    local src="$SRC/$1" dest="$2" mode="$3"
+    [ -f "$src" ] || die "missing source file $1"
+    mkdir -p "$(dirname "$dest")"
+    if [ -f "$dest" ] && [ ! -f "$dest.lyra-orig" ] && ! grep -qxF "$dest" "$MANIFEST" 2>/dev/null; then
+        cp -a "$dest" "$dest.lyra-orig"   # keep the distro version for uninstall.sh
+    fi
+    install -m "$mode" -o root -g root "$src" "$dest"
+    record "$dest"
+}
+
+# install_optional <path relative to repo> <destination> <mode>   (missing source = warning)
+install_optional() {
+    if [ -f "$SRC/$1" ]; then install_file "$@"; else warn "optional file $1 not found - skipped"; fi
+}
+
+# install_config <path relative to repo> <destination>   (never overwrites local edits)
+install_config() {
+    local src="$SRC/$1" dest="$2"
+    [ -f "$src" ] || die "missing source file $1"
+    mkdir -p "$(dirname "$dest")"
+    if [ -f "$dest" ]; then
+        if ! cmp -s "$src" "$dest"; then
+            install -m 0644 "$src" "$dest.dist"
+            log "kept existing $dest (new defaults in $dest.dist)"
+        fi
+    else
+        install -m 0644 "$src" "$dest"
+    fi
+    record "$dest"
+}
+
+unit_exists() {
+    local u="$1" d
+    for d in /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system; do
+        [ -e "$d/$u" ] && return 0
+    done
+    return 1
+}
+
+sysd() { systemctl "$@" >/dev/null 2>&1 || warn "systemctl $* failed"; }
+
+# set_block <file> <name> <snippet...>: replace the "# >>> LYRA:<name>" block with the snippets.
+set_block() {
+    local file="$1" name="$2"; shift 2
+    local begin="# >>> LYRA:$name >>> (managed by LYRA install.sh, do not edit inside)"
+    local end="# <<< LYRA:$name <<<"
+    [ -f "$file" ] || { warn "$file not found - $name block skipped"; return 0; }
+    local tmp; tmp="$(mktemp)"
+    awk -v b="# >>> LYRA:$name >>>" -v e="$end" '
+        index($0, b) == 1 { skip = 1; next }
+        skip && $0 == e   { skip = 0; next }
+        !skip             { print }' "$file" > "$tmp"
+    {
+        echo "$begin"
+        local s
+        for s in "$@"; do cat "$s"; echo; done
+        echo "$end"
+    } >> "$tmp"
+    if ! cmp -s "$tmp" "$file"; then
+        cat "$tmp" > "$file"
+        REBOOT_NEEDED=1
+        log "updated LYRA:$name block in $file"
+    fi
+    rm -f "$tmp"
+}
+
+# ---- steps -------------------------------------------------------------------------------------
+apt_packages() {
+    if [ "$NO_APT" = 1 ]; then log "skipping apt (--no-apt)"; return 0; fi
+    local pkgs extra=""
+    pkgs="$(sed -e 's/#.*//' "$SRC/deployment/installation/packages.txt" | tr -s '[:space:]' ' ')"
+    if [ -f "$SRC/pi/os/audio/packages.txt" ]; then
+        extra="$(sed -e 's/#.*//' "$SRC/pi/os/audio/packages.txt" | tr -s '[:space:]' ' ')"
+    fi
+    if ! dpkg -s rpi-swap >/dev/null 2>&1; then extra="$extra systemd-zram-generator"; fi
+    export DEBIAN_FRONTEND=noninteractive
+    log "apt: installing $pkgs $extra"
+    apt-get update -qq
+    # shellcheck disable=SC2086
+    apt-get install -y -q --no-install-recommends $pkgs $extra
+    if dpkg -s dphys-swapfile >/dev/null 2>&1; then
+        log "apt: replacing dphys-swapfile (SD-card swap file) with zram"
+        # Not purged (a Raspberry Pi OS meta package may depend on it): the swap file is removed
+        # and the service is masked via services.txt.
+        if [ "$IMAGE" = 0 ]; then
+            dphys-swapfile swapoff 2>/dev/null || true
+            dphys-swapfile uninstall 2>/dev/null || true
+        fi
+    fi
+}
+
+create_user() {
+    if ! getent group "$LYRA_USER" >/dev/null; then groupadd --system "$LYRA_USER"; fi
+    if ! id "$LYRA_USER" >/dev/null 2>&1; then
+        useradd --system --gid "$LYRA_USER" --home-dir "$STATE" --no-create-home \
+            --shell /usr/sbin/nologin --comment "LYRA music services" "$LYRA_USER"
+        log "created system user $LYRA_USER"
+    fi
+    local g
+    for g in audio bluetooth; do
+        getent group "$g" >/dev/null || groupadd --system "$g"
+        usermod -a -G "$g" "$LYRA_USER"
+    done
+    # MPD reads the music library (group lyra, dirs 0750 / files 0640) but never the device dir.
+    if id mpd >/dev/null 2>&1; then usermod -a -G "$LYRA_USER" mpd; fi
+}
+
+state_dirs() {
+    install -d -o "$LYRA_USER" -g "$LYRA_USER" -m 0750 "$STATE"
+    local d
+    for d in music music/cloud music/local artwork playlists cache logs; do
+        install -d -o "$LYRA_USER" -g "$LYRA_USER" -m 0750 "$STATE/$d"
+    done
+    for d in device database backups; do
+        install -d -o "$LYRA_USER" -g "$LYRA_USER" -m 0700 "$STATE/$d"
+    done
+    # Secrets must stay private even if an older version left looser modes behind.
+    find "$STATE/device" -maxdepth 1 -type f -exec chmod 0600 {} + 2>/dev/null || true
+}
+
+install_code() {
+    local version
+    version="$(sed -n 's/^VERSION *= *"\(.*\)"/\1/p' "$SRC/pi/lyra/config.py")"
+    mkdir -p "$PREFIX"
+    rm -rf "$PREFIX/lyra.new"
+    mkdir -p "$PREFIX/lyra.new"
+    (cd "$SRC/pi/lyra" && tar --exclude='__pycache__' --exclude='*.pyc' -cf - .) | (cd "$PREFIX/lyra.new" && tar -xf -)
+    rm -rf "$PREFIX/lyra.old"
+    if [ -d "$PREFIX/lyra" ]; then mv "$PREFIX/lyra" "$PREFIX/lyra.old"; fi
+    mv "$PREFIX/lyra.new" "$PREFIX/lyra"
+    rm -rf "$PREFIX/lyra.old"
+    chown -R root:root "$PREFIX/lyra"
+    find "$PREFIX/lyra" -type d -exec chmod 0755 {} +
+    find "$PREFIX/lyra" -type f -exec chmod 0644 {} +
+    # Pre-compile once (root-owned, read-only for the services, which run with PYTHONDONTWRITEBYTECODE).
+    python3 -m compileall -q "$PREFIX/lyra" >/dev/null || warn "compileall failed"
+    local rev=""
+    if command -v git >/dev/null 2>&1 && [ -e "$SRC/.git" ]; then
+        rev="$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || true)"
+    fi
+    echo "${version}${rev:+ ($rev)}" > "$PREFIX/VERSION"
+    mkdir -p "$PREFIX/docs"
+    local doc
+    for doc in OS.md FIRST_BOOT.md; do
+        [ -f "$SRC/docs/$doc" ] && install -m 0644 "$SRC/docs/$doc" "$PREFIX/docs/$doc"
+    done
+    log "installed LYRA $version to $PREFIX"
+}
+
+install_scripts() {
+    install_file pi/scripts/lyra /usr/local/bin/lyra 0755
+    install_file pi/scripts/lyra-wifi-import "$LIBDIR/lyra-wifi-import" 0755
+    install_file deployment/installation/update.sh "$LIBDIR/update.sh" 0755
+    install_file deployment/installation/uninstall.sh "$LIBDIR/uninstall.sh" 0755
+    install_file pi/os/system/services.txt "$LIBDIR/services.txt" 0644
+}
+
+install_units() {
+    local u
+    for u in lyra-firstboot.service lyra-core.service lyra-sync.service lyra-backup.service \
+             lyra-backup.timer lyra-wifi-import.service; do
+        install_file "pi/os/systemd/$u" "/etc/systemd/system/$u" 0644
+    done
+    install_file pi/os/systemd/mpd.service.d/lyra.conf /etc/systemd/system/mpd.service.d/lyra.conf 0644
+    install_file pi/os/systemd/tmp.mount.d/lyra.conf /etc/systemd/system/tmp.mount.d/lyra.conf 0644
+}
+
+install_configs() {
+    install_config pi/os/lyra/lyra.conf /etc/lyra/lyra.conf
+    install_file pi/os/avahi/lyra-http.service /etc/avahi/services/lyra-http.service 0644
+    install_file pi/os/network/NetworkManager-lyra.conf /etc/NetworkManager/conf.d/90-lyra.conf 0644
+    install_file pi/os/system/journald-lyra.conf /etc/systemd/journald.conf.d/90-lyra.conf 0644
+    install_file pi/os/system/sysctl-lyra.conf /etc/sysctl.d/90-lyra.conf 0644
+    install_file pi/os/system/tmpfiles-lyra.conf /etc/tmpfiles.d/lyra.conf 0644
+    if dpkg -s rpi-swap >/dev/null 2>&1; then
+        install_file pi/os/system/rpi-swap-lyra.conf /etc/rpi/swap.conf.d/80-lyra.conf 0644
+    else
+        install_file pi/os/system/zram-generator.conf /etc/systemd/zram-generator.conf 0644
+    fi
+    if [ -d /etc/polkit-1/rules.d ] || [ -d /usr/share/polkit-1 ]; then
+        install_file pi/os/polkit/50-lyra.rules /etc/polkit-1/rules.d/50-lyra.rules 0644
+    fi
+    mkdir -p /var/log/journal   # Storage=persistent
+}
+
+# Agent 4's audio files. If pi/os/audio/install.manifest exists it is authoritative:
+#   <source relative to repo> <destination | @config.txt> [mode]
+install_audio() {
+    local manifest="$SRC/pi/os/audio/install.manifest"
+    AUDIO_SNIPPETS=()
+    if [ -f "$manifest" ]; then
+        local src dest mode
+        while read -r src dest mode; do
+            case "$src" in ''|'#'*) continue ;; esac
+            if [ "$dest" = "@config.txt" ]; then
+                if [ -f "$SRC/$src" ]; then AUDIO_SNIPPETS+=("$SRC/$src"); else warn "audio snippet $src missing"; fi
+            else
+                install_optional "$src" "$dest" "${mode:-0644}"
+            fi
+        done < "$manifest"
+        return 0
+    fi
+    install_optional pi/os/mpd/mpd.conf /etc/mpd.conf 0644
+    install_optional pi/os/audio/asound.conf /etc/asound.conf 0644
+    install_optional pi/os/audio/bluetooth-main.conf /etc/bluetooth/main.conf 0644
+    install_optional pi/os/audio/bluealsa.override.conf /etc/systemd/system/bluealsa.service.d/override.conf 0644
+    if [ -f "$SRC/pi/os/audio/config-txt-audio.snippet" ]; then
+        AUDIO_SNIPPETS+=("$SRC/pi/os/audio/config-txt-audio.snippet")
+    else
+        warn "optional file pi/os/audio/config-txt-audio.snippet not found - skipped"
+    fi
+}
+
+boot_config() {
+    local cfg="$BOOT/config.txt" cmd="$BOOT/cmdline.txt"
+    if [ -f "$cfg" ]; then
+        set_block "$cfg" system "$SRC/pi/os/system/config-txt-lyra.snippet"
+        if [ ${#AUDIO_SNIPPETS[@]} -gt 0 ]; then set_block "$cfg" audio "${AUDIO_SNIPPETS[@]}"; fi
+        if [ "$KEEP_KMS" = 0 ] && grep -qE '^dtoverlay=vc4-kms-v3d' "$cfg"; then
+            sed -i -E 's/^(dtoverlay=vc4-kms-v3d.*)$/#lyra-disabled# \1/' "$cfg"
+            REBOOT_NEEDED=1
+            log "disabled the KMS GPU driver in $cfg (headless; --keep-kms to keep it)"
+        fi
+    else
+        warn "$cfg not found - boot configuration skipped"
+    fi
+    if [ -f "$cmd" ]; then
+        local line tok changed=0
+        line="$(head -n1 "$cmd")"
+        while read -r tok; do
+            case "$tok" in ''|'#'*) continue ;; esac
+            case " $line " in *" $tok "*) ;; *) line="$line $tok"; changed=1 ;; esac
+        done < "$SRC/pi/os/system/cmdline-additions.txt"
+        if [ "$changed" = 1 ]; then
+            printf '%s\n' "$line" > "$cmd"
+            REBOOT_NEEDED=1
+            log "updated kernel command line in $cmd"
+        fi
+    fi
+    if [ -d "$BOOT" ]; then
+        install -m 0644 "$SRC/pi/os/boot/lyra-wifi.txt.example" "$BOOT/lyra-wifi.txt.example"
+        record "$BOOT/lyra-wifi.txt.example"
+    fi
+}
+
+set_hostname() {
+    if [ "$KEEP_HOSTNAME" = 1 ]; then return 0; fi
+    [[ "$HOSTNAME_WANTED" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || die "invalid hostname '$HOSTNAME_WANTED'"
+    local current; current="$(cat /etc/hostname 2>/dev/null || true)"
+    if [ "$current" != "$HOSTNAME_WANTED" ]; then
+        echo "$HOSTNAME_WANTED" > /etc/hostname
+        if [ "$IMAGE" = 0 ]; then hostname "$HOSTNAME_WANTED" 2>/dev/null || true; fi
+        log "hostname set to $HOSTNAME_WANTED (http://$HOSTNAME_WANTED.local)"
+    fi
+    if grep -qE '^127\.0\.1\.1' /etc/hosts; then
+        sed -i -E "s/^127\.0\.1\.1.*/127.0.1.1\t$HOSTNAME_WANTED/" /etc/hosts
+    else
+        printf '127.0.1.1\t%s\n' "$HOSTNAME_WANTED" >> /etc/hosts
+    fi
+}
+
+configure_services() {
+    [ "$IMAGE" = 1 ] || systemctl daemon-reload
+    local u
+    for u in mpd.service bluetooth.service avahi-daemon.service NetworkManager.service              bluealsa.service bluealsad.service; do
+        if unit_exists "$u"; then sysd enable "$u"; fi
+    done
+    # Debian's mpd.service has Also=mpd.socket; the socket would listen on 0.0.0.0:6600 with no
+    # password. MPD binds to 127.0.0.1 itself (mpd.conf), so the socket stays off.
+    if unit_exists mpd.socket; then
+        sysd disable mpd.socket
+        [ "$IMAGE" = 1 ] || systemctl stop mpd.socket >/dev/null 2>&1 || true
+    fi
+    # /tmp on tmpfs (bookworm ships tmp.mount outside the unit path).
+    if ! unit_exists tmp.mount && [ -f /usr/share/systemd/tmp.mount ]; then
+        cp /usr/share/systemd/tmp.mount /etc/systemd/system/tmp.mount
+        record /etc/systemd/system/tmp.mount
+    fi
+    if [ -f /etc/systemd/system/tmp.mount ]; then sysd enable tmp.mount; fi
+
+    local action unit
+    while read -r action unit _; do
+        case "$action" in ''|'#'*) continue ;; esac
+        unit_exists "$unit" || continue
+        case "$action" in
+            mask) [ "$IMAGE" = 1 ] || systemctl stop "$unit" >/dev/null 2>&1 || true; sysd mask "$unit" ;;
+            disable) sysd disable "$unit" ;;
+            *) warn "services.txt: unknown action '$action'" ;;
+        esac
+    done < "$SRC/pi/os/system/services.txt"
+
+    for u in lyra-firstboot.service lyra-wifi-import.service lyra-core.service lyra-sync.service lyra-backup.timer; do
+        sysd enable "$u"
+    done
+    if [ "$IMAGE" = 0 ]; then
+        systemctl daemon-reload
+        sysctl -q --system >/dev/null 2>&1 || warn "sysctl --system failed"
+        systemd-tmpfiles --create /etc/tmpfiles.d/lyra.conf >/dev/null 2>&1 || true
+        systemctl restart systemd-journald >/dev/null 2>&1 || true
+        systemctl reload-or-restart avahi-daemon >/dev/null 2>&1 || true
+        systemctl reload NetworkManager >/dev/null 2>&1 || true
+    fi
+}
+
+start_services() {
+    if [ "$NO_START" = 1 ]; then return 0; fi
+    log "starting services"
+    local u
+    for u in bluetooth.service bluealsa.service mpd.service; do
+        if unit_exists "$u"; then
+            systemctl restart "$u" || warn "$u failed to start (see: journalctl -u $u)"
+        fi
+    done
+    systemctl start lyra-firstboot.service || warn "lyra-firstboot failed (see: journalctl -u lyra-firstboot)"
+    systemctl restart lyra-core.service || warn "lyra-core failed to start (see: lyra logs core)"
+    systemctl restart lyra-sync.service || warn "lyra-sync failed to start (see: lyra logs sync)"
+    systemctl start lyra-backup.timer || true
+    echo
+    /usr/local/bin/lyra id || warn "device identity not available yet"
+}
+
+image_safety_check() {
+    # A device identity baked into an image would be shared by every card flashed from it.
+    local f
+    for f in device/identity.json device/credentials.json device/firstboot.done database/lyra.db; do
+        [ ! -e "$STATE/$f" ] || die "image mode: $STATE/$f exists - refusing to build an image with a device identity/database"
+    done
+}
+
+main() {
+    check_platform
+    if [ "$IMAGE" = 1 ]; then image_safety_check; fi
+    log "installing LYRA from $SRC (image=$IMAGE update=$UPDATE boot=$BOOT)"
+    if [ -f "$MANIFEST" ]; then sort -u "$MANIFEST" -o "$MANIFEST"; fi
+    apt_packages
+    create_user
+    state_dirs
+    install_code
+    install_scripts
+    install_units
+    install_configs
+    install_audio
+    boot_config
+    set_hostname
+    configure_services
+    sort -u "$MANIFEST" -o "$MANIFEST"
+    if [ "$IMAGE" = 1 ]; then image_safety_check; fi
+    start_services
+    log "done."
+    if [ "$REBOOT_NEEDED" = 1 ] && [ "$IMAGE" = 0 ]; then
+        log "boot configuration changed (config.txt/cmdline.txt): reboot to apply (sudo reboot)"
+    fi
+}
+
+main

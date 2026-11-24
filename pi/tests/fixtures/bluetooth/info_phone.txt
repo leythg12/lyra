@@ -1,0 +1,12 @@
+Device F8:4E:17:AA:01:02 (public)
+	Name: Galaxy S23
+	Alias: Galaxy S23
+	Class: 0x005a020c (5898764)
+	Icon: phone
+	Paired: no
+	Bonded: no
+	Trusted: no
+	Blocked: no
+	Connected: no
+	LegacyPairing: no
+	RSSI: -80

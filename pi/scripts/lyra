@@ -1,0 +1,162 @@
+#!/bin/bash
+# lyra - LYRA OS command line helper (installed as /usr/local/bin/lyra).
+#
+#   lyra status                 services, device ID, network, storage
+#   lyra logs [core|sync|mpd|bt|firstboot|all] [-f]
+#   lyra diag [--offline]       JSON health checks (lyra.tools.diagnostics)
+#   lyra backup                 snapshot the database now
+#   lyra backups                list backups
+#   lyra restore <file>         stop services, restore the database, start services
+#   lyra update [<dir|tarball|url>] [--sha256 HEX]
+#   lyra wifi <ssid> [psk]      add/replace a Wi-Fi network (asks for the password if omitted)
+#   lyra wifi list|status       nearby networks / current connection
+#   lyra id                     LYRA device ID (never prints the secret)
+#   lyra restart                restart mpd, lyra-core, lyra-sync
+#   lyra version
+set -euo pipefail
+
+LYRA_PREFIX="${LYRA_PREFIX:-/opt/lyra}"
+LYRA_LIB="${LYRA_LIB:-/usr/local/lib/lyra}"
+LYRA_USER="${LYRA_USER:-lyra}"
+export PYTHONPATH="${LYRA_PREFIX}${PYTHONPATH:+:$PYTHONPATH}"
+export LYRA_CONFIG="${LYRA_CONFIG:-/etc/lyra/lyra.conf}"
+export PYTHONDONTWRITEBYTECODE=1
+
+die() { echo "lyra: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" = 0 ] || die "this command needs root: sudo lyra $*"; }
+
+# Run a Python module as the lyra service user (files stay owned by lyra, secrets stay 0600).
+as_lyra() {
+    if [ "$(id -un)" = "$LYRA_USER" ]; then
+        "$@"
+    elif [ "$(id -u)" = 0 ]; then
+        runuser -u "$LYRA_USER" -- env PYTHONPATH="$PYTHONPATH" LYRA_CONFIG="$LYRA_CONFIG" \
+            PYTHONDONTWRITEBYTECODE=1 "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo -u "$LYRA_USER" env PYTHONPATH="$PYTHONPATH" LYRA_CONFIG="$LYRA_CONFIG" \
+            PYTHONDONTWRITEBYTECODE=1 "$@"
+    else
+        die "run as root or as the '$LYRA_USER' user"
+    fi
+}
+
+py() { as_lyra /usr/bin/python3 "$@"; }
+
+cmd_id() {
+    py -c '
+import sys
+from lyra.config import load_config
+from lyra.device.identity import load_identity
+i = load_identity(load_config().paths)
+if i is None:
+    sys.exit("no identity yet (first boot not completed)")
+print("LYRA ID   :", i.short_id)
+print("Device ID :", i.device_id)
+print("Created   :", i.created_at)
+'
+}
+
+unit_state() { systemctl is-active "$1" 2>/dev/null || true; }
+
+cmd_status() {
+    printf '%-22s %s\n' "LYRA" "$(cat "$LYRA_PREFIX/VERSION" 2>/dev/null || echo '?')"
+    for u in lyra-core lyra-sync mpd bluetooth bluealsa avahi-daemon NetworkManager; do
+        printf '%-22s %s\n' "$u" "$(unit_state "$u")"
+    done
+    printf '%-22s %s\n' "lyra-backup.timer" "$(unit_state lyra-backup.timer)"
+    echo
+    cmd_id 2>/dev/null || echo "LYRA ID   : (unavailable - run as root or lyra)"
+    echo
+    printf '%-22s %s\n' "hostname" "$(hostname).local"
+    printf '%-22s %s\n' "IP" "$(hostname -I 2>/dev/null | awk '{print $1}')"
+    if command -v nmcli >/dev/null 2>&1; then
+        printf '%-22s %s\n' "Wi-Fi" "$(nmcli -t -f ACTIVE,SSID dev wifi 2>/dev/null | awk -F: '$1=="yes"{print $2; exit}')"
+    fi
+    printf '%-22s %s\n' "disk free" "$(df -h /var/lib/lyra 2>/dev/null | awk 'NR==2{print $4" of "$2}')"
+    printf '%-22s %s\n' "memory" "$(free -m | awk '/^Mem:/{print $7" MB available of "$2" MB"}')"
+    if [ -r /sys/class/thermal/thermal_zone0/temp ]; then
+        printf '%-22s %s\n' "temperature" "$(awk '{printf "%.1f C", $1/1000}' /sys/class/thermal/thermal_zone0/temp)"
+    fi
+}
+
+cmd_logs() {
+    local follow=() units=()
+    for a in "$@"; do
+        case "$a" in
+            -f|--follow) follow=(-f) ;;
+            core) units+=(-u lyra-core) ;;
+            sync) units+=(-u lyra-sync) ;;
+            mpd) units+=(-u mpd) ;;
+            bt|bluetooth) units+=(-u bluetooth -u bluealsa) ;;
+            firstboot) units+=(-u lyra-firstboot -u lyra-wifi-import) ;;
+            backup) units+=(-u lyra-backup) ;;
+            all) units+=(-u lyra-core -u lyra-sync -u mpd -u bluetooth -u bluealsa -u lyra-firstboot -u lyra-wifi-import) ;;
+            *) die "unknown log selector '$a' (core|sync|mpd|bt|firstboot|backup|all)" ;;
+        esac
+    done
+    [ ${#units[@]} -gt 0 ] || units=(-u lyra-core -u lyra-sync)
+    exec journalctl --no-pager -o short-iso -n 200 "${units[@]}" "${follow[@]}"
+}
+
+cmd_restore() {
+    [ $# -ge 1 ] || die "usage: lyra restore <backup-file>"
+    need_root restore
+    local file
+    file="$(readlink -f "$1")"
+    [ -f "$file" ] || die "no such file: $1"
+    echo "Stopping lyra-sync and lyra-core..."
+    systemctl stop lyra-sync.service lyra-core.service
+    local rc=0
+    py -m lyra.tools.backup restore "$file" || rc=$?
+    echo "Starting lyra-core and lyra-sync..."
+    systemctl start lyra-core.service lyra-sync.service
+    return $rc
+}
+
+cmd_wifi() {
+    command -v nmcli >/dev/null 2>&1 || die "nmcli (NetworkManager) not installed"
+    case "${1:-status}" in
+        list|scan) exec nmcli -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan yes ;;
+        status) nmcli -f GENERAL.CONNECTION,IP4.ADDRESS dev show wlan0 2>/dev/null || nmcli dev status; return ;;
+    esac
+    need_root wifi
+    local ssid="$1" psk="${2:-}"
+    if [ $# -lt 2 ]; then
+        read -r -s -p "Password for '$ssid' (empty for an open network): " psk; echo
+    fi
+    if [ -n "$psk" ] && { [ ${#psk} -lt 8 ] || [ ${#psk} -gt 64 ]; }; then
+        die "a WPA password has 8 to 63 characters"
+    fi
+    local name="lyra-$ssid"
+    nmcli connection delete "$name" >/dev/null 2>&1 || true
+    local args=(connection add type wifi con-name "$name" ssid "$ssid"
+                connection.autoconnect yes connection.autoconnect-priority 20
+                connection.autoconnect-retries 0 wifi.powersave 2)
+    if [ -n "$psk" ]; then args+=(wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$psk"); fi
+    nmcli "${args[@]}" >/dev/null
+    nmcli radio wifi on || true
+    echo "Saved '$ssid'. Connecting (SSH over Wi-Fi may drop now)..."
+    if nmcli --wait 30 connection up "$name"; then
+        echo "Connected."
+    else
+        echo "Not connected yet - LYRA keeps retrying automatically." >&2
+    fi
+}
+
+cmd="${1:-help}"
+shift || true
+case "$cmd" in
+    status) cmd_status ;;
+    logs|log) cmd_logs "$@" ;;
+    diag|diagnostics) py -m lyra.tools.diagnostics "$@" ;;
+    backup) py -m lyra.tools.backup create ;;
+    backups) py -m lyra.tools.backup list ;;
+    restore) cmd_restore "$@" ;;
+    update) need_root update; exec "$LYRA_LIB/update.sh" "$@" ;;
+    wifi) cmd_wifi "$@" ;;
+    id) cmd_id ;;
+    restart) need_root restart; systemctl restart mpd.service lyra-core.service lyra-sync.service ;;
+    version|--version) cat "$LYRA_PREFIX/VERSION" 2>/dev/null || echo unknown ;;
+    help|-h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) die "unknown command '$cmd' (try: lyra help)" ;;
+esac

@@ -1,0 +1,42 @@
+# LYRA first boot: /var/lib/lyra tree, device identity + secret, database, default settings.
+# Runs once (marker file); the Python code is idempotent anyway.
+[Unit]
+Description=LYRA first boot initialisation (identity, database)
+Documentation=file:///opt/lyra/docs/FIRST_BOOT.md
+After=local-fs.target systemd-tmpfiles-setup.service
+Before=lyra-core.service lyra-sync.service
+ConditionPathExists=!/var/lib/lyra/device/firstboot.done
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=lyra
+Group=lyra
+UMask=0027
+# '+' = run as root: make sure the state root exists and belongs to lyra before dropping to it.
+ExecStartPre=+/usr/bin/install -d -o lyra -g lyra -m 0750 /var/lib/lyra
+ExecStart=/usr/bin/python3 -m lyra.device.firstboot
+Environment=PYTHONPATH=/opt/lyra
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=LYRA_CONFIG=/etc/lyra/lyra.conf
+TimeoutStartSec=120
+StandardOutput=journal+console
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ReadWritePaths=/var/lib/lyra
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

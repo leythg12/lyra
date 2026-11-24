@@ -12,7 +12,6 @@ import json
 import os
 import re
 import secrets
-import shutil
 import tempfile
 import uuid
 from dataclasses import dataclass
@@ -63,15 +62,28 @@ def _write_private(path: Path, data: dict) -> None:
         raise
 
 
-def load_identity(paths: Paths) -> Identity | None:
+def _read_json(path: Path) -> dict | None:
+    """Return the JSON object stored in ``path`` or None if missing/unreadable/not an object."""
     try:
-        ident = json.loads(paths.identity_file.read_text(encoding="utf-8"))
-        cred = json.loads(paths.credentials_file.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # missing, unreadable, bad UTF-8, invalid JSON
         return None
-    if not DEVICE_ID_RE.match(ident.get("device_id", "")) or len(cred.get("device_secret", "")) < 32:
+    return data if isinstance(data, dict) else None
+
+
+def _valid_ident(data: dict | None) -> bool:
+    return bool(data) and isinstance(data.get("device_id"), str) and bool(DEVICE_ID_RE.match(data["device_id"]))
+
+
+def load_identity(paths: Paths) -> Identity | None:
+    ident = _read_json(paths.identity_file)
+    cred = _read_json(paths.credentials_file)
+    if not _valid_ident(ident) or cred is None:
         return None
-    return Identity(ident["device_id"], cred["device_secret"], ident.get("created_at", ""))
+    secret = cred.get("device_secret")
+    if not isinstance(secret, str) or len(secret) < 32:
+        return None
+    return Identity(ident["device_id"], secret, str(ident.get("created_at", "")))
 
 
 def load_or_create_identity(paths: Paths) -> Identity:
@@ -80,21 +92,15 @@ def load_or_create_identity(paths: Paths) -> Identity:
     if existing:
         return existing
     backup = paths.backups / "identity.json"
-    if not paths.identity_file.exists() and backup.exists():
-        try:
-            data = json.loads(backup.read_text(encoding="utf-8"))
-            if DEVICE_ID_RE.match(data.get("device_id", "")):
-                shutil.copy2(backup, paths.identity_file)
-                os.chmod(paths.identity_file, 0o600)
-        except (OSError, json.JSONDecodeError):
-            pass
-    ident = None
-    if paths.identity_file.exists():
-        try:
-            ident = json.loads(paths.identity_file.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            ident = None
-    if not ident or not DEVICE_ID_RE.match(ident.get("device_id", "")):
+    ident = _read_json(paths.identity_file)
+    if not _valid_ident(ident):
+        # identity.json missing *or* corrupt: prefer the backup over minting a new ID, so a
+        # damaged file never silently changes the device's identity.
+        data = _read_json(backup)
+        if _valid_ident(data):
+            _write_private(paths.identity_file, data)
+            ident = data
+    if not _valid_ident(ident):
         ident = {"device_id": new_device_id(),
                  "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")}
         _write_private(paths.identity_file, ident)

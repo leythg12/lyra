@@ -1,0 +1,16 @@
+Device: /org/bluez/hci0/dev_00_1B_66_A1_B2_C3
+Sequence: 0
+Transport: A2DP-source
+Mode: sink
+Running: true
+Format: S16_LE
+Channels: 2
+Channel map: FL FR
+Rate: 44100
+Available codecs: SBC AAC
+Selected codec: AAC
+Delay: 150.0 ms
+ClientDelay: 0.0 ms
+SoftVolume: false
+Volume: L: 127 R: 127
+Mute: L: false R: false

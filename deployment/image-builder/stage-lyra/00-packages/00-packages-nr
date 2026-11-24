@@ -1,0 +1,15 @@
+# LYRA runtime packages (pi-gen installs NN-packages-nr with --no-install-recommends).
+# Keep identical to deployment/installation/packages.txt (enforced by pi/tests/test_os_files.py).
+mpd
+bluez
+bluez-alsa-utils
+alsa-utils
+avahi-daemon
+python3
+python3-mutagen
+sqlite3
+network-manager
+rfkill
+iw
+ca-certificates
+curl

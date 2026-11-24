@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily LYRA database backup
+
+[Timer]
+OnCalendar=*-*-* 04:20:00
+RandomizedDelaySec=30min
+AccuracySec=10min
+# Catch up at the next boot if the Pi was switched off at 04:20 (common for a music box).
+Persistent=true
+
+[Install]
+WantedBy=timers.target

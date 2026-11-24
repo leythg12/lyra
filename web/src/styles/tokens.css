@@ -1,0 +1,127 @@
+/* LYRA design tokens — see docs/DESIGN_SYSTEM.md. LYRA Web is dark-only by design. */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces (black → charcoal) */
+  --c-bg: #000000;
+  --c-bg-elevated: #0b0b0d;
+  --c-surface-1: #121214;
+  --c-surface-2: #1a1a1d;
+  --c-surface-3: #232327;
+  --c-surface-hover: rgba(255, 255, 255, 0.06);
+  --c-surface-active: rgba(255, 255, 255, 0.1);
+  --c-overlay: rgba(0, 0, 0, 0.66);
+  --c-glass: rgba(18, 18, 20, 0.78);
+
+  /* Lines */
+  --c-border: rgba(255, 255, 255, 0.08);
+  --c-border-strong: rgba(255, 255, 255, 0.16);
+
+  /* Text */
+  --c-text: #f5f5f7;
+  --c-text-2: rgba(245, 245, 247, 0.68);
+  --c-text-3: rgba(245, 245, 247, 0.46);
+  --c-text-inverse: #000000;
+
+  /* Accent (subtle blue) */
+  --c-accent: #4c8dff;
+  --c-accent-hover: #6aa1ff;
+  --c-accent-press: #3a78e8;
+  --c-accent-soft: rgba(76, 141, 255, 0.14);
+  --c-accent-text: #8db6ff;
+  --c-on-accent: #ffffff;
+
+  /* Status */
+  --c-success: #30d158;
+  --c-success-soft: rgba(48, 209, 88, 0.14);
+  --c-warning: #ffb340;
+  --c-warning-soft: rgba(255, 179, 64, 0.14);
+  --c-danger: #ff453a;
+  --c-danger-hover: #ff6259;
+  --c-danger-soft: rgba(255, 69, 58, 0.14);
+  --c-neutral-dot: #6e6e73;
+
+  /* Focus */
+  --focus-ring: 0 0 0 2px var(--c-bg), 0 0 0 4px var(--c-accent);
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI Variable", "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI Variable Display", "Segoe UI",
+    Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+
+  --fs-xs: 0.75rem;   /* 12 */
+  --fs-sm: 0.8125rem; /* 13 */
+  --fs-md: 0.9375rem; /* 15 — body */
+  --fs-lg: 1.0625rem; /* 17 */
+  --fs-xl: 1.375rem;  /* 22 */
+  --fs-2xl: 1.75rem;  /* 28 */
+  --fs-3xl: 2.25rem;  /* 36 */
+  --lh-tight: 1.15;
+  --lh-normal: 1.45;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  --tracking-tight: -0.02em;
+
+  /* Spacing (4 px grid) */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+  --sp-16: 64px;
+
+  /* Radius (restrained) */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 20px;
+  --r-full: 999px;
+
+  /* Elevation */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-3: 0 24px 64px rgba(0, 0, 0, 0.6);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 320ms;
+
+  /* Layout */
+  --sidebar-w: 240px;
+  --topbar-h: 60px;
+  --tabbar-h: 64px;
+  --dock-h: 64px;
+  --content-max: 1280px;
+  --gutter: var(--sp-8);
+
+  --z-sticky: 10;
+  --z-dock: 20;
+  --z-nav: 30;
+  --z-menu: 40;
+  --z-modal: 50;
+  --z-toast: 60;
+}
+
+@media (max-width: 860px) {
+  :root { --gutter: var(--sp-4); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-base: 0ms;
+    --dur-slow: 0ms;
+  }
+}

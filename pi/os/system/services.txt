@@ -1,0 +1,29 @@
+# Services install.sh disables or masks (only units that exist are touched).
+# Format: <disable|mask> <unit>   # reason
+# mask    = can never be started (not even as a dependency).
+# disable = not started at boot, can still be started by hand.
+#
+# KEPT on purpose: avahi-daemon (http://lyra.local), bluetooth + hciuart/bthelper (speakers),
+# NetworkManager + wpa_supplicant (Wi-Fi), systemd-timesyncd (TLS needs a correct clock),
+# ssh (only if the owner enabled it in Raspberry Pi Imager), getty@tty1 (optional HDMI console),
+# alsa-restore/alsa-state (mixer levels), fstrim.timer (weekly TRIM is good for the SD card),
+# cloud-init (trixie: applies the Imager customisation on first boot), NetworkManager-wait-online
+# (only lyra-sync waits for it; playback never does).
+
+mask    triggerhappy.service           # hotkey daemon, no keyboard on an appliance
+mask    triggerhappy.socket
+mask    ModemManager.service           # no modem; ~6 MB RSS
+mask    cups.service                   # no printing
+mask    cups.socket
+mask    cups.path
+mask    cups-browsed.service
+disable apt-daily.timer                # updates are explicit (`lyra update`), never in the background
+disable apt-daily-upgrade.timer
+disable man-db.timer                   # no man pages needed; avoids nightly SD writes
+disable e2scrub_all.timer              # needs LVM snapshots; useless on a plain SD card
+disable e2scrub_reap.service
+disable keyboard-setup.service         # console keymap; no keyboard expected (saves boot time)
+mask    dphys-swapfile.service         # bookworm swap file on the SD card, replaced by zram
+disable rsyslog.service                # journald is the only log (fewer SD writes)
+disable udisks2.service                # no desktop automount
+disable rpi-zram-writeback.timer       # LYRA uses zram without SD-card writeback

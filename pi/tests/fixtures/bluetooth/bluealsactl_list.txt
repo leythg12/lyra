@@ -1,0 +1,1 @@
+/org/bluealsa/hci0/dev_00_1B_66_A1_B2_C3/a2dpsrc/sink

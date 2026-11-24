@@ -1,0 +1,18 @@
+# Debian packages LYRA OS needs on top of Raspberry Pi OS Lite 64-bit (installed with
+# --no-install-recommends). Must stay identical to
+# deployment/image-builder/stage-lyra/00-packages/00-packages-nr (checked by pi/tests/test_os_files.py).
+# Swap packages are chosen by install.sh at run time: rpi-swap (trixie, already in Pi OS) or
+# systemd-zram-generator (bookworm).
+mpd
+bluez
+bluez-alsa-utils
+alsa-utils
+avahi-daemon
+python3
+python3-mutagen
+sqlite3
+network-manager
+rfkill
+iw
+ca-certificates
+curl

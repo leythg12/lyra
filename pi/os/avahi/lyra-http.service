@@ -1,0 +1,14 @@
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<!-- LYRA local web UI -> /etc/avahi/services/lyra-http.service
+     avahi-daemon also publishes the hostname, so the UI is reachable at http://lyra.local
+     (a second LYRA on the same network becomes lyra-2.local / "LYRA #2"). -->
+<service-group>
+  <name>LYRA</name>
+  <service>
+    <type>_http._tcp</type>
+    <port>80</port>
+    <txt-record>path=/</txt-record>
+    <txt-record>product=LYRA</txt-record>
+  </service>
+</service-group>

@@ -1,0 +1,18 @@
+# LYRA Wi-Fi setup without a screen.
+#
+# 1. Copy this file to "lyra-wifi.txt" on the SD card's boot partition (the FAT drive
+#    called "bootfs" that appears on your computer).
+# 2. Fill in your network below (one key=value per line, no quotes needed).
+# 3. Put the card in the LYRA and power it on.
+#
+# On boot LYRA creates the Wi-Fi connection (it keeps retrying forever if the router is
+# off), then overwrites and deletes lyra-wifi.txt so the password does not stay on the card.
+#
+# country = your two-letter country code (FR, GB, US, DE, ...). Required for 5 GHz.
+# hidden  = yes only if your network does not broadcast its name.
+# Leave psk empty for an open network.
+
+ssid=MyHomeNetwork
+psk=my wifi password
+country=FR
+hidden=no

@@ -1,0 +1,2 @@
+Attempting to connect to 4C:87:5D:12:34:56
+Failed to connect: org.bluez.Error.Failed br-connection-page-timeout

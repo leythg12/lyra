@@ -1,0 +1,34 @@
+# Daily SQLite snapshot (VACUUM INTO) to /var/lib/lyra/backups, keep 7. Triggered by lyra-backup.timer.
+[Unit]
+Description=LYRA database backup
+Documentation=file:///opt/lyra/docs/OS.md
+After=lyra-firstboot.service
+ConditionPathExists=/var/lib/lyra/database/lyra.db
+
+[Service]
+Type=oneshot
+User=lyra
+Group=lyra
+UMask=0077
+ExecStart=/usr/bin/python3 -m lyra.tools.backup
+Environment=PYTHONPATH=/opt/lyra
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=LYRA_CONFIG=/etc/lyra/lyra.conf
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=64M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ReadWritePaths=/var/lib/lyra
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=

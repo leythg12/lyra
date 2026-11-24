@@ -1,0 +1,10 @@
+# ---- LYRA audio (owner: Agent 4; merged into /boot/firmware/config.txt by the image build) ----
+# On-board audio: snd_bcm2835 "Headphones" card = 3.5 mm jack.
+dtparam=audio=on
+# Higher-quality PWM noise shaping for the analog jack.
+audio_pwm_mode=2
+# Notes for Agent 2 (comments only, not active):
+#  * Never add dtoverlay=disable-bt: it removes the Bluetooth controller (Pi 4 BT uses the
+#    PL011 UART). dtoverlay=miniuart-bt keeps BT but is not needed.
+#  * Optional on headless images that keep KMS: "dtoverlay=vc4-kms-v3d,noaudio" removes the two
+#    HDMI ALSA cards; the "Headphones" card is unaffected.

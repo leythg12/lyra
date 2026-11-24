@@ -1,0 +1,3 @@
+[0;94m[bluetooth][0m# [KDevice 00:1B:66:A1:B2:C3 MOMENTUM 4
+[CHG] Controller DC:A6:32:01:02:03 Discovering: yes
+Device 4C:87:5D:12:34:56 JBL Flip 5

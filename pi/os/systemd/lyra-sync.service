@@ -1,0 +1,55 @@
+# LYRA sync: the only process that talks to the cloud (heartbeat, changes, downloads, remote
+# commands). Expendable: may be stopped, crash or stay offline without affecting playback.
+[Unit]
+Description=LYRA sync (cloud heartbeat, library sync, downloads)
+Documentation=file:///opt/lyra/docs/OS.md
+After=network-online.target lyra-core.service lyra-firstboot.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=lyra
+Group=lyra
+ExecStart=/usr/bin/python3 -m lyra.sync
+Environment=PYTHONPATH=/opt/lyra
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+Environment=LYRA_CONFIG=/etc/lyra/lyra.conf
+Environment=HOME=/var/lib/lyra
+WorkingDirectory=/var/lib/lyra
+UMask=0027
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+# Never compete with playback for CPU, disk or memory.
+Nice=10
+IOSchedulingClass=idle
+CPUWeight=20
+MemoryMax=96M
+# If the kernel has to kill something, kill sync first.
+OOMScoreAdjust=500
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/lyra
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

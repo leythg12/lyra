@@ -1,0 +1,21 @@
+# Imports /boot/firmware/lyra-wifi.txt (ssid=/psk=/country=) as a NetworkManager connection
+# BEFORE NetworkManager starts (keyfile generated with `nmcli --offline`, which needs no running
+# daemon), sets the WLAN country, then shreds and deletes the file.
+[Unit]
+Description=LYRA Wi-Fi import from the boot partition (lyra-wifi.txt)
+Documentation=file:///opt/lyra/docs/FIRST_BOOT.md
+After=local-fs.target
+RequiresMountsFor=/boot/firmware
+Before=NetworkManager.service network-pre.target
+Wants=network-pre.target
+ConditionPathExists=|/boot/firmware/lyra-wifi.txt
+ConditionPathExists=|/boot/lyra-wifi.txt
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/lyra/lyra-wifi-import
+StandardOutput=journal+console
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

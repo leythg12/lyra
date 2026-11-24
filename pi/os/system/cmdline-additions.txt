@@ -1,0 +1,13 @@
+# Kernel command line tokens appended (once) to /boot/firmware/cmdline.txt by install.sh.
+# One token per line; '#' starts a comment. cmdline.txt must stay a single line.
+#
+# The Raspberry Pi kernel ships with the memory cgroup controller disabled by default.
+# Without it systemd cannot enforce MemoryMax= on lyra-core / lyra-sync and systemd-cgtop
+# shows no memory numbers. Cost: a few hundred KB of accounting overhead.
+cgroup_enable=memory
+cgroup_memory=1
+#
+# Not added (documented in docs/OS.md):
+#   - read-only root / overlayfs: SQLite (WAL), downloads and journald need a writable root.
+#   - removing console=serial0/tty1: harmless, keeps an emergency console.
+#   - `quiet`: kept as shipped by Raspberry Pi OS.
