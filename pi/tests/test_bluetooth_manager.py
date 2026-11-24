@@ -85,7 +85,7 @@ class PairingTest(Base):
         self.assertCountEqual(listed, [HP, SPK])          # the phone is hidden
         d = self.mgr.devices()[0]
         self.assertEqual(set(d), {"address", "name", "paired", "trusted", "connected", "rssi",
-                                  "icon", "preferred"})
+                                  "icon", "battery", "preferred"})
 
     def test_scan_validates_seconds(self):
         for bad in (4, 31, "10", 10.0, True):
@@ -175,7 +175,7 @@ class PairingTest(Base):
 
     def test_adapter(self):
         self.assertEqual(self.mgr.adapter(), {"powered": True, "discovering": False,
-                                              "address": "DC:A6:32:00:00:01"})
+                                              "address": "DC:A6:32:00:00:01", "enabled": True})
         missing = BluetoothManager(self.db, FakeBluetoothBackend(present=False))
         with self.assertRaises(AdapterUnavailable):
             missing.connect(HP)

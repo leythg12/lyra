@@ -94,6 +94,7 @@ main() {
             cp -a "$PREFIX.prev/VERSION" "$PREFIX/VERSION" 2>/dev/null || true
             systemctl daemon-reload
             systemctl restart lyra-core.service lyra-sync.service || true
+            systemctl try-restart lyra-screen.service || true
         fi
         die "update failed; previous version restored (see: lyra logs core)"
     }
@@ -125,6 +126,7 @@ main() {
         systemctl restart lyra-core.service || true
         wait_active lyra-core.service || rollback
         systemctl restart lyra-sync.service || warn "lyra-sync failed to restart (see: lyra logs sync)"
+        systemctl try-restart lyra-screen.service || true
     fi
     log "LYRA is now at $(cat "$PREFIX/VERSION")"
 }

@@ -106,6 +106,14 @@ def parse_info(text: str) -> dict | None:
         m = _RSSI_RE.search(fields["RSSI"])
         if m:
             rssi = int(m.group(1) or m.group(2))
+    battery = None
+    if "Battery Percentage" in fields:        # "0x50 (80)" (BlueZ Battery1, needs a headset that reports it)
+        m = re.search(r"\((\d{1,3})\)", fields["Battery Percentage"]) or \
+            re.match(r"^0x([0-9a-fA-F]{1,2})\b", fields["Battery Percentage"])
+        if m:
+            raw = m.group(1)
+            value = int(raw) if raw.isdigit() and "(" in fields["Battery Percentage"] else int(raw, 16)
+            battery = value if 0 <= value <= 100 else None
     device_class = None
     if "Class" in fields:
         m = _HEX_INT_RE.match(fields["Class"])
@@ -119,6 +127,7 @@ def parse_info(text: str) -> dict | None:
         "connected": _yes(fields.get("Connected")),
         "blocked": _yes(fields.get("Blocked")),
         "rssi": rssi,
+        "battery": battery,
         "icon": icon,
         "uuids": uuids,
         "audio_sink": looks_like_audio(icon, uuids, device_class)

@@ -287,23 +287,52 @@ class Library:
         return [self.track_dict(r) for r in rows], int(total)
 
     def artists(self) -> list[dict]:
-        rows = self.db.query(
-            "SELECT COALESCE(NULLIF(album_artist,''), artist) AS a, COUNT(*) AS n FROM tracks "
-            "WHERE available=1 GROUP BY a ORDER BY a COLLATE NOCASE")
-        return [{"artist": r["a"], "track_count": r["n"]} for r in rows]
+        return self.artists_page()[0]
 
     def albums(self, artist: str | None = None) -> list[dict]:
+        return self.albums_page(artist)[0]
+
+    @staticmethod
+    def _prefix_clause(expr: str, prefix: str | None) -> tuple[str, list]:
+        """``prefix``: a letter/digit string (case-insensitive) or ``#`` = not starting with A–Z."""
+        if not prefix:
+            return "", []
+        if prefix == "#":
+            return f" AND NOT (upper(substr({expr},1,1)) BETWEEN 'A' AND 'Z')", []
+        esc = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return f" AND {expr} LIKE ? ESCAPE '\\'", [esc + "%"]
+
+    def artists_page(self, limit: int | None = None, offset: int = 0,
+                     prefix: str | None = None) -> tuple[list[dict], int]:
+        """Artists ordered by name; ``limit=None`` = all. Returns ``(items, total)``."""
+        expr = "COALESCE(NULLIF(album_artist,''), artist)"
+        extra, params = self._prefix_clause(expr, prefix)
+        base = f"FROM tracks WHERE available=1{extra} GROUP BY a"
+        total = self.db.one(f"SELECT COUNT(*) AS n FROM (SELECT {expr} AS a {base})", params)["n"]
+        page = "" if limit is None else " LIMIT ? OFFSET ?"
+        rows = self.db.query(f"SELECT {expr} AS a, COUNT(*) AS n {base} ORDER BY a COLLATE NOCASE{page}",
+                             params + ([limit, offset] if limit is not None else []))
+        return [{"artist": r["a"], "track_count": r["n"]} for r in rows], int(total)
+
+    def albums_page(self, artist: str | None = None, limit: int | None = None, offset: int = 0,
+                    prefix: str | None = None) -> tuple[list[dict], int]:
         params: list = []
         where = "WHERE available=1"
         if artist:
             where += " AND (artist=? OR album_artist=?)"
             params = [artist, artist]
+        extra, pparams = self._prefix_clause("album", prefix)
+        where += extra
+        params += pparams
+        total = self.db.one(f"SELECT COUNT(DISTINCT album) AS n FROM tracks {where}", params)["n"]
+        page = "" if limit is None else " LIMIT ? OFFSET ?"
         rows = self.db.query(
             "SELECT album, COALESCE(NULLIF(MAX(album_artist),''), MIN(artist)) AS a, COUNT(*) AS n, "
             "MIN(id) AS any_id, MAX(CASE WHEN artwork_path IS NOT NULL THEN id END) AS art_id "
-            f"FROM tracks {where} GROUP BY album ORDER BY album COLLATE NOCASE", params)
+            f"FROM tracks {where} GROUP BY album ORDER BY album COLLATE NOCASE{page}",
+            params + ([limit, offset] if limit is not None else []))
         return [{"album": r["album"], "artist": r["a"], "track_count": r["n"],
-                 "artwork_track_id": r["art_id"]} for r in rows]
+                 "artwork_track_id": r["art_id"]} for r in rows], int(total)
 
     # ---- playlists -----------------------------------------------------------------------
     def playlists(self) -> list[dict]:

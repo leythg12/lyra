@@ -285,7 +285,7 @@ class LocalApi:
         route("GET", "/api/audio", self.h_audio)
         route("POST", "/api/audio/output", self.h_audio_output)
         route("GET", "/api/bluetooth/devices", self.h_bt_devices)
-        route("POST", "/api/bluetooth/(scan|pair|connect|disconnect|forget)", self.h_bt_action)
+        route("POST", "/api/bluetooth/(scan|pair|connect|disconnect|forget|power)", self.h_bt_action)
         route("GET", "/api/settings", self.h_settings)
         route("PATCH", "/api/settings", self.h_settings_patch)
         route("POST", "/api/internal/library-changed", self.h_internal_library_changed)
@@ -632,14 +632,26 @@ class LocalApi:
             include_unavailable=query.get("include_unavailable") in ("1", "true"))
         return json_response({"items": items, "total": total})
 
+    @staticmethod
+    def _page_args(query: dict) -> dict:
+        """Optional paging for artists/albums (touchscreen): ``limit``/``offset``/``prefix``.
+        Without ``limit`` the full list is returned (backward compatible)."""
+        prefix = query.get("prefix") or None
+        if prefix is not None and len(prefix) > 50:
+            raise ApiError(422, "validation_failed", "prefix too long")
+        return {"limit": _qint(query, "limit", 0, 1, 500) if "limit" in query else None,
+                "offset": _qint(query, "offset", 0, 0, 10**9), "prefix": prefix}
+
     def h_artists(self, body: dict, query: dict) -> Response:
-        return json_response({"items": self.library.artists()})
+        items, total = self.library.artists_page(**self._page_args(query))
+        return json_response({"items": items, "total": total})
 
     def h_albums(self, body: dict, query: dict) -> Response:
         artist = query.get("artist") or None
         if artist and len(artist) > 300:
             raise ApiError(422, "validation_failed", "artist too long")
-        return json_response({"items": self.library.albums(artist)})
+        items, total = self.library.albums_page(artist, **self._page_args(query))
+        return json_response({"items": items, "total": total})
 
     def h_artwork(self, track_id: str, body: dict, query: dict) -> Response:
         return self._image(self.library.artwork_file(track_id))
@@ -786,6 +798,15 @@ class LocalApi:
             seconds = _int(body.get("seconds", 10), "seconds", 5, 30)
             bt.scan(seconds)
             return json_response({"scanning": True, "seconds": seconds}, 202)
+        if action == "power":
+            _fields(body, {"on"}, {"on"})
+            if not isinstance(body["on"], bool):
+                raise ApiError(422, "validation_failed", "on must be a boolean")
+            if not hasattr(bt, "set_power"):
+                raise ApiError(503, "unavailable", "bluetooth power control not available")
+            adapter = bt.set_power(body["on"])
+            self.cache.clear("audio")
+            return json_response({"adapter": adapter})
         _fields(body, {"address"}, {"address"})
         addr = normalize_address(body["address"])
         if action == "pair":

@@ -1,0 +1,25 @@
+// LYRA -> /etc/polkit-1/rules.d/50-lyra-network.rules
+// Lets the touchscreen service user `lyra-screen` manage Wi-Fi through NetworkManager (nmcli)
+// without sudo. Least privilege: only the NetworkManager actions the screen actually uses are
+// granted (not org.freedesktop.NetworkManager.*):
+//   network-control             nmcli connection up / device wifi connect
+//   settings.modify.system/own  save a new Wi-Fi network, forget (delete) one
+//   enable-disable-wifi         Wi-Fi radio on/off
+//   wifi.scan                   rescan
+// Reboot / power-off / restarting LYRA units for this user are granted in 50-lyra.rules.
+polkit.addRule(function (action, subject) {
+    if (subject.user !== "lyra-screen") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var allowed = [
+        "org.freedesktop.NetworkManager.network-control",
+        "org.freedesktop.NetworkManager.settings.modify.system",
+        "org.freedesktop.NetworkManager.settings.modify.own",
+        "org.freedesktop.NetworkManager.enable-disable-wifi",
+        "org.freedesktop.NetworkManager.wifi.scan"
+    ];
+    if (allowed.indexOf(action.id) >= 0) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

@@ -37,6 +37,7 @@ class FakeDevice:
     refuse_pairing: bool = False
     refuse_connect: bool = False
     rssi: int | None = -60
+    battery: int | None = None
     codec: str | None = "SBC"
     uuids: list[str] = field(default_factory=list)
 
@@ -46,6 +47,7 @@ class FakeDevice:
                 "trusted": self.trusted, "connected": self.connected, "blocked": False,
                 "rssi": self.rssi if (self.in_range and not self.connected) else None,
                 "icon": self.icon, "uuids": uuids,
+                "battery": self.battery if self.connected else None,
                 "audio_sink": looks_like_audio(self.icon, uuids)}
 
 
@@ -135,6 +137,14 @@ class FakeBluetoothBackend(BluetoothBackend):
             self.blocked = False          # simulated successful rfkill unblock
             self.powered = True
             return self.adapter()
+
+    def power_off(self) -> None:
+        with self._lock:
+            self.calls.append(("power_off",))
+            self.powered = False
+            self.discovering = False
+            for d in self.devs.values():
+                d.connected = False
 
     def devices(self) -> list[dict]:
         with self._lock:

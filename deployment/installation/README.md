@@ -38,12 +38,39 @@ There are two ways to install LYRA:
    * tunes `config.txt`, `cmdline.txt`, swap, journald and sysctl
    * disables unneeded services and enables the LYRA units
    * runs first boot and prints your **LYRA ID**
-6. **Reboot** (`sudo reboot`) so that `gpu_mem`, the memory cgroup and zram take effect.
-7. Open **http://lyra.local** and claim the device at music.leyth.dev (see `docs/FIRST_BOOT.md`).
+6. **Reboot** (`sudo reboot`) so that `gpu_mem`, the memory cgroup, zram and the touchscreen
+   overlay take effect.
+7. Open **http://lyra.local** (or use the touchscreen) and claim the device at music.leyth.dev
+   (see `docs/FIRST_BOOT.md`).
 
 Options: `--hostname NAME`, `--keep-hostname`, `--keep-kms` (keeps the KMS GPU driver if you use
-an HDMI screen), `--no-apt`, `--no-start`, `--force` (untested OS), and `--image` (used by the
-image builder only). The installer is idempotent, so you can run it again at any time. It never
+an HDMI screen), `--no-screen` (no touchscreen, see below), `--no-apt`, `--no-start`, `--force`
+(untested OS), and `--image` (used by the image builder only).
+
+## Touchscreen (GeeekPi 3.5" SPI display)
+
+Installed by default, by both the image and `install.sh` (details: `docs/SCREEN.md`):
+
+1. With the Pi **powered off**, plug the display onto the GPIO header (pin 1 to pin 1). It uses
+   SPI0 (GPIO 8/9/10/11), GPIO 7, 17, 24 and 25. It does **not** use GPIO 18/19 and does not
+   affect the 3.5 mm jack.
+2. Run `install.sh` (or flash the image). The installer:
+   * installs `python3-pygame python3-evdev fbset fonts-dejavu-core polkitd`
+   * adds `dtoverlay=piscreen,speed=16000000,rotate=90` to `config.txt` (block `LYRA:screen`)
+   * creates the `lyra-screen` system user (groups `video` and `input`)
+   * installs `/etc/systemd/system/lyra-screen.service`,
+     `/etc/polkit-1/rules.d/50-lyra-network.rules` (Wi-Fi without sudo) and
+     `/etc/dbus-1/system.d/lyra-bluetooth.conf`, then enables `lyra-screen`
+3. **Reboot.** The overlay loads and LYRA's UI appears on the panel.
+4. On first start, tap the four crosses to calibrate touch. To recalibrate later, use
+   *Settings → System → Calibrate touch*, or `sudo lyra calibrate`.
+5. Wi-Fi and Bluetooth can now be managed entirely from *Settings* on the screen.
+
+Without the panel attached, `lyra-screen` just logs "no SPI framebuffer found" and exits; nothing
+else changes. To remove the overlay and the service on a device without a panel, use
+`sudo bash deployment/installation/install.sh --no-screen`. Updates remember that choice.
+
+Check: `lyra status` (shows `lyra-screen`), `lyra logs screen`, `ls /sys/class/graphics/*/name`. The installer is idempotent, so you can run it again at any time. It never
 touches your music, database or identity in `/var/lib/lyra`.
 
 ## Updating
