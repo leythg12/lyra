@@ -149,11 +149,8 @@ set_block() {
 # ---- steps -------------------------------------------------------------------------------------
 apt_packages() {
     if [ "$NO_APT" = 1 ]; then log "skipping apt (--no-apt)"; return 0; fi
-    local pkgs extra=""
+    local pkgs extra="" p
     pkgs="$(sed -e 's/#.*//' "$SRC/deployment/installation/packages.txt" | tr -s '[:space:]' ' ')"
-    if [ -f "$SRC/pi/os/audio/packages.txt" ]; then
-        extra="$(sed -e 's/#.*//' "$SRC/pi/os/audio/packages.txt" | tr -s '[:space:]' ' ')"
-    fi
     if ! dpkg -s rpi-swap >/dev/null 2>&1; then extra="$extra systemd-zram-generator"; fi
     export DEBIAN_FRONTEND=noninteractive
     log "apt: installing $pkgs $extra"
@@ -169,6 +166,11 @@ apt_packages() {
             dphys-swapfile uninstall 2>/dev/null || true
         fi
     fi
+    for p in pulseaudio pipewire pipewire-pulse wireplumber; do
+        if dpkg -s "$p" >/dev/null 2>&1; then
+            warn "$p is installed: it competes with bluez-alsa for A2DP - remove it (apt purge $p)"
+        fi
+    done
 }
 
 create_user() {
@@ -190,9 +192,17 @@ create_user() {
 state_dirs() {
     install -d -o "$LYRA_USER" -g "$LYRA_USER" -m 0750 "$STATE"
     local d
-    for d in music music/cloud music/local artwork playlists cache logs; do
+    for d in artwork playlists cache logs; do
         install -d -o "$LYRA_USER" -g "$LYRA_USER" -m 0750 "$STATE/$d"
     done
+    # Music: group audio + setgid so mpd (group audio) can read every file lyra-sync writes
+    # (pi/os/audio/INSTALL.md). mpd also joins group lyra to traverse /var/lib/lyra (0750).
+    for d in music music/cloud music/local; do
+        install -d -o "$LYRA_USER" -g audio -m 2775 "$STATE/$d"
+    done
+    if id mpd >/dev/null 2>&1; then
+        install -d -o mpd -g audio /var/lib/mpd /var/lib/mpd/playlists
+    fi
     for d in device database backups; do
         install -d -o "$LYRA_USER" -g "$LYRA_USER" -m 0700 "$STATE/$d"
     done
@@ -265,32 +275,15 @@ install_configs() {
     mkdir -p /var/log/journal   # Storage=persistent
 }
 
-# Agent 4's audio files. If pi/os/audio/install.manifest exists it is authoritative:
-#   <source relative to repo> <destination | @config.txt> [mode]
+# Audio / Bluetooth files, exactly as listed in pi/os/audio/INSTALL.md (owner: Agent 4).
 install_audio() {
-    local manifest="$SRC/pi/os/audio/install.manifest"
-    AUDIO_SNIPPETS=()
-    if [ -f "$manifest" ]; then
-        local src dest mode
-        while read -r src dest mode; do
-            case "$src" in ''|'#'*) continue ;; esac
-            if [ "$dest" = "@config.txt" ]; then
-                if [ -f "$SRC/$src" ]; then AUDIO_SNIPPETS+=("$SRC/$src"); else warn "audio snippet $src missing"; fi
-            else
-                install_optional "$src" "$dest" "${mode:-0644}"
-            fi
-        done < "$manifest"
-        return 0
-    fi
-    install_optional pi/os/mpd/mpd.conf /etc/mpd.conf 0644
-    install_optional pi/os/audio/asound.conf /etc/asound.conf 0644
-    install_optional pi/os/audio/bluetooth-main.conf /etc/bluetooth/main.conf 0644
-    install_optional pi/os/audio/bluealsa.override.conf /etc/systemd/system/bluealsa.service.d/override.conf 0644
-    if [ -f "$SRC/pi/os/audio/config-txt-audio.snippet" ]; then
-        AUDIO_SNIPPETS+=("$SRC/pi/os/audio/config-txt-audio.snippet")
-    else
-        warn "optional file pi/os/audio/config-txt-audio.snippet not found - skipped"
-    fi
+    install_file pi/os/mpd/mpd.conf /etc/mpd.conf 0644
+    install_file pi/os/audio/asound.conf /etc/asound.conf 0644
+    install_file pi/os/audio/main.conf /etc/bluetooth/main.conf 0644
+    install_file pi/os/audio/bluealsa-lyra.sh "$LIBDIR/bluealsa-lyra" 0755
+    install_file pi/os/audio/systemd/bluealsa.service.d/lyra.conf /etc/systemd/system/bluealsa.service.d/lyra.conf 0644
+    AUDIO_SNIPPETS=("$SRC/pi/os/audio/config-txt-audio.snippet")
+    [ -f "${AUDIO_SNIPPETS[0]}" ] || die "missing source file pi/os/audio/config-txt-audio.snippet"
 }
 
 boot_config() {
@@ -344,15 +337,12 @@ set_hostname() {
 configure_services() {
     [ "$IMAGE" = 1 ] || systemctl daemon-reload
     local u
+    # mpd.service has Also=mpd.socket and enabling it fails while the socket is masked, so
+    # unmask here; services.txt disables + masks mpd.socket again right below.
+    if unit_exists mpd.socket; then sysd unmask mpd.socket; fi
     for u in mpd.service bluetooth.service avahi-daemon.service NetworkManager.service              bluealsa.service bluealsad.service; do
         if unit_exists "$u"; then sysd enable "$u"; fi
     done
-    # Debian's mpd.service has Also=mpd.socket; the socket would listen on 0.0.0.0:6600 with no
-    # password. MPD binds to 127.0.0.1 itself (mpd.conf), so the socket stays off.
-    if unit_exists mpd.socket; then
-        sysd disable mpd.socket
-        [ "$IMAGE" = 1 ] || systemctl stop mpd.socket >/dev/null 2>&1 || true
-    fi
     # /tmp on tmpfs (bookworm ships tmp.mount outside the unit path).
     if ! unit_exists tmp.mount && [ -f /usr/share/systemd/tmp.mount ]; then
         cp /usr/share/systemd/tmp.mount /etc/systemd/system/tmp.mount
@@ -365,8 +355,13 @@ configure_services() {
         case "$action" in ''|'#'*) continue ;; esac
         unit_exists "$unit" || continue
         case "$action" in
-            mask) [ "$IMAGE" = 1 ] || systemctl stop "$unit" >/dev/null 2>&1 || true; sysd mask "$unit" ;;
-            disable) sysd disable "$unit" ;;
+            mask)
+                [ "$IMAGE" = 1 ] || systemctl stop "$unit" >/dev/null 2>&1 || true
+                sysd disable "$unit"
+                sysd mask "$unit" ;;
+            disable)
+                [ "$IMAGE" = 1 ] || systemctl stop "$unit" >/dev/null 2>&1 || true
+                sysd disable "$unit" ;;
             *) warn "services.txt: unknown action '$action'" ;;
         esac
     done < "$SRC/pi/os/system/services.txt"

@@ -4,9 +4,8 @@ import { cleanup } from "@testing-library/react";
 import { clearQueryCache } from "@/api/query";
 
 // jsdom gaps
-if (!("scrollTo" in window) || typeof window.scrollTo !== "function") {
-  (window as unknown as { scrollTo: () => void }).scrollTo = () => {};
-}
+// jsdom defines scrollTo but logs "Not implemented" — replace it.
+(window as unknown as { scrollTo: () => void }).scrollTo = () => {};
 if (typeof window.matchMedia !== "function") {
   window.matchMedia = ((q: string) => ({
     matches: false, media: q, onchange: null,

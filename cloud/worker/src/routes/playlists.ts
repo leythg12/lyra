@@ -1,4 +1,4 @@
-import type { SmartRules } from "@lyra/api-types";
+﻿import type { SmartRules } from "@lyra/api-types";
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { newId } from "../lib/crypto";
@@ -86,7 +86,7 @@ playlists.post("/from", async (c) => {
   const body = await readJson(c);
   const source = reqEnum(body.source, "source", ["album", "artist"] as const);
   const db = c.env.DB;
-  let rows: { id: string }[];
+  let rows: { id: string; album: string; artist: string }[];
   let defaultName: string;
   if (source === "album") {
     const album = reqString(body.album, "album", { min: 1, max: 300 });
@@ -100,11 +100,11 @@ playlists.post("/from", async (c) => {
     rows = (
       await db
         .prepare(
-          `SELECT id FROM tracks WHERE user_id = ?1 AND album = ?2 COLLATE NOCASE${extra}
+          `SELECT id, album, COALESCE(album_artist, artist) AS artist FROM tracks WHERE user_id = ?1 AND album = ?2 COLLATE NOCASE${extra}
            ORDER BY disc_number IS NULL, disc_number, track_number IS NULL, track_number, lower(title), id`,
         )
         .bind(...params)
-        .all<{ id: string }>()
+        .all<{ id: string; album: string; artist: string }>()
     ).results;
     defaultName = album;
   } else {
@@ -112,15 +112,16 @@ playlists.post("/from", async (c) => {
     rows = (
       await db
         .prepare(
-          `SELECT id FROM tracks WHERE user_id = ?1 AND (COALESCE(album_artist, artist) = ?2 COLLATE NOCASE OR artist = ?2 COLLATE NOCASE)
+          `SELECT id, album, COALESCE(album_artist, artist) AS artist FROM tracks WHERE user_id = ?1 AND (COALESCE(album_artist, artist) = ?2 COLLATE NOCASE OR artist = ?2 COLLATE NOCASE)
            ORDER BY year IS NULL, year, lower(album), disc_number IS NULL, disc_number, track_number IS NULL, track_number, lower(title), id`,
         )
         .bind(uid, artist)
-        .all<{ id: string }>()
+        .all<{ id: string; album: string; artist: string }>()
     ).results;
     defaultName = artist;
   }
   if (rows.length === 0) throw new ApiError("not_found", `No tracks found for this ${source}`);
+  defaultName = source === "album" ? rows[0].album : rows[0].artist; // stored capitalisation
   const name = body.name !== undefined ? validName(body.name) : defaultName.slice(0, 120);
   const id = await createPlaylist(db, uid, { name, trackIds: rows.slice(0, MAX_PLAYLIST_TRACKS).map((r) => r.id), rules: null });
   return json({ playlist: await loadPlaylist(db, uid, id) }, 201);
@@ -347,7 +348,7 @@ function parseM3u(content: string): { name?: string; description?: string; entri
   const entries: ImportEntry[] = [];
   let name: string | undefined;
   let pending: { artist?: string; title?: string; raw?: string } | null = null;
-  for (const raw of content.replace(/^﻿/, "").split(/\r?\n/)) {
+  for (const raw of content.replace(/^ï»¿/, "").split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
     if (line.startsWith("#PLAYLIST:")) {

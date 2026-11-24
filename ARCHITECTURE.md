@@ -138,12 +138,15 @@ device (background, non-blocking), restores player state → **ready for playbac
 * History: a play is recorded when ≥30 s or ≥50 % of a track was played.
 
 ### 4.6 Audio outputs
-MPD config declares two outputs: `"analog"` (ALSA `hw:CARD=Headphones`, hardware mixer) and
-`"bluetooth"` (ALSA `bluealsa`, mixer from bluealsa). Exactly one is enabled at a time
+MPD config declares two outputs: `"analog"` (ALSA `hw:CARD=Headphones`) and `"bluetooth"`
+(ALSA `bluealsa`, most recently connected device). Both use MPD's **software mixer** (one volume
+scale across outputs; AVRCP hardware volume behaves inconsistently across headphones); the analog
+hardware mixer is pinned at 0 dB at boot. Exactly one output is enabled at a time
 (`enableoutput`/`disableoutput`). Preference stored in `settings.audio.output`. When BT
-disconnects during playback: pause, try reconnect 3×(backoff); if it fails, stay paused on BT
-unless `settings.audio.fallback_to_analog=true` (default true) → switch to analog paused.
-Never auto-play out of the wrong speaker.
+disconnects during playback: pause **first**, then (if `settings.audio.fallback_to_analog`, default
+true) switch to analog still paused, while reconnecting in the background (5 s, 15 s, 60 s, then
+every 5 min while the preference is bluetooth); when the preferred device returns, switch back,
+paused. Never auto-play out of a different speaker. One Bluetooth sink at a time.
 
 ## 5. LYRA Connect (identity and auth)
 

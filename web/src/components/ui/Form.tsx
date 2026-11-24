@@ -7,14 +7,14 @@ import { Icon, type IconName } from "./Icon";
 
 /** Label + control + hint/error, wiring ids and aria-describedby automatically. */
 export function Field({ label, hint, error, children, className, hideLabel }: {
-  label: string; hint?: ReactNode; error?: string | null; children: ReactElement; className?: string; hideLabel?: boolean;
+  label: string; hint?: ReactNode; error?: string | null; children: ReactElement<Record<string, any>>; className?: string; hideLabel?: boolean;
 }) {
   const id = useId();
   const hintId = hint ? `${id}-hint` : undefined;
   const errId = error ? `${id}-err` : undefined;
   const describedBy = [hintId, errId].filter(Boolean).join(" ") || undefined;
   const control = isValidElement(children)
-    ? cloneElement(children, { id, "aria-describedby": describedBy, "aria-invalid": error ? true : undefined })
+    ? cloneElement(children as ReactElement<Record<string, unknown>>, { id, "aria-describedby": describedBy, "aria-invalid": error ? true : undefined })
     : children;
   return (
     <div className={cx("field", error && "field--error", className)}>

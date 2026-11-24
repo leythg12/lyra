@@ -595,7 +595,8 @@ def free_port_url() -> str:
 # ---- shared test harness ---------------------------------------------------------------------------
 class ManualClock:
     def __init__(self) -> None:
-        self.wall = datetime(2026, 11, 24, 10, 0, 0, tzinfo=timezone.utc)
+        # anchored to real time: the fake cloud issues claim-code expiries from the real clock
+        self.wall = datetime.now(timezone.utc).replace(microsecond=0)
         self.mono = 1000.0
 
     def now(self) -> datetime:
@@ -635,8 +636,8 @@ class SyncHarness(unittest.TestCase):
         from lyra.sync.downloader import Downloader
         from lyra.sync.engine import SyncEngine
         from lyra.sync.local import LocalCoreClient
-        client = CloudClient(api_base or self.cloud.api_base, self.identity.token, connect_timeout=2,
-                             read_timeout=5)
+        client = CloudClient(api_base or self.cloud.api_base, self.identity.token,
+                             connect_timeout=kw.pop("connect_timeout", 2), read_timeout=5)
         local = LocalCoreClient(self.core.url, timeout=2)
 
         class _Usage:

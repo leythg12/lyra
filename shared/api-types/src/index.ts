@@ -213,9 +213,13 @@ export interface SyncPlaylist {
   id: string; name: string; description: string; artwork_sha256: string | null;
   created_at: ISODate; updated_at: ISODate; track_ids: string[];
 }
+/** Track as delivered in the device change feed (adds the artwork content address). */
+export interface SyncTrack extends Track { artwork_sha256?: string | null }
 export interface SyncChangesResponse {
   cursor: number; has_more: boolean; full: boolean;
-  tracks: Track[]; deleted_track_ids: string[];
+  /** Opaque; while has_more, request the next page with the same `since` plus `&cursor=<next_cursor>`. */
+  next_cursor?: string | null;
+  tracks: SyncTrack[]; deleted_track_ids: string[];
   playlists: SyncPlaylist[]; deleted_playlist_ids: string[];
 }
 

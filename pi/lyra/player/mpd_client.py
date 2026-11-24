@@ -21,6 +21,7 @@ import re
 import select
 import socket
 import threading
+import time
 from typing import Iterable
 
 _ACK_RE = re.compile(r"^ACK \[(\d+)@(\d+)\] \{([^}]*)\} ?(.*)$")
@@ -175,15 +176,29 @@ class MPDClient:
         self._idle_lock = threading.Lock()
         self._idle_conn: _Conn | None = None
         self._closed = False
+        # fail fast for a moment after a failed connect, so a down MPD does not make every
+        # caller (UI polling every 2 s, several calls per request) wait for a connect timeout
+        self.retry_interval = 1.0
+        self._down_until = 0.0
 
     # ---- connection handling -------------------------------------------------------------
     @property
     def connected(self) -> bool:
         return self._conn is not None
 
+    def _open(self) -> _Conn:
+        now = time.monotonic()
+        if now < self._down_until:
+            raise MPDConnectionError(f"MPD at {self.host}:{self.port} unreachable (retrying shortly)")
+        try:
+            return _Conn(self.host, self.port, self.timeout)
+        except MPDConnectionError:
+            self._down_until = time.monotonic() + self.retry_interval
+            raise
+
     def _ensure(self) -> _Conn:
         if self._conn is None:
-            self._conn = _Conn(self.host, self.port, self.timeout)
+            self._conn = self._open()
         return self._conn
 
     def _drop(self) -> None:
@@ -218,6 +233,15 @@ class MPDClient:
     def command_lines(self, name: str, *args: object) -> list[str]:
         return self._roundtrip(build_command(name, *args))
 
+    def command_dict(self, name: str, *args: object) -> dict[str, str]:
+        """For single-object responses (status, currentsong, stats): one flat dict."""
+        out: dict[str, str] = {}
+        for line in self._roundtrip(build_command(name, *args)):
+            key, sep, value = line.partition(": ")
+            if sep:
+                out[key] = value
+        return out
+
     def command_list(self, commands: list[tuple]) -> None:
         """Run several commands atomically (``command_list_begin``). Raises on the first ACK
         with ``MPDError.index`` = position of the failing command in ``commands``."""
@@ -232,16 +256,13 @@ class MPDClient:
         self.command("ping")
 
     def status(self) -> dict:
-        r = self.command("status")
-        return r[0] if r else {}
+        return self.command_dict("status")
 
     def currentsong(self) -> dict:
-        r = self.command("currentsong")
-        return r[0] if r else {}
+        return self.command_dict("currentsong")
 
     def stats(self) -> dict:
-        r = self.command("stats")
-        return r[0] if r else {}
+        return self.command_dict("stats")
 
     def outputs(self) -> list[dict]:
         return self.command("outputs")
@@ -326,8 +347,7 @@ class MPDClient:
         return self.command("playlistinfo")
 
     def update(self, uri: str | None = None) -> str | None:
-        r = self.command("update", *(() if uri is None else (uri,)))
-        return r[0].get("updating_db") if r else None
+        return self.command_dict("update", *(() if uri is None else (uri,))).get("updating_db")
 
     # ---- idle (dedicated connection) -----------------------------------------------------
     def idle(self, *subsystems: str, timeout: float | None = None) -> list[str]:
@@ -338,7 +358,7 @@ class MPDClient:
         """
         with self._idle_lock:
             if self._idle_conn is None:
-                self._idle_conn = _Conn(self.host, self.port, self.timeout)
+                self._idle_conn = self._open()
             conn = self._idle_conn
             try:
                 conn.send(build_command("idle", *subsystems))

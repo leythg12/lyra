@@ -1,0 +1,2 @@
+# Device files must keep LF line endings (shell scripts, systemd units, configs).
+* text=auto eol=lf

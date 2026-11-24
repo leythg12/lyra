@@ -409,7 +409,7 @@ class Library:
                                  f"t.artist COLLATE NOCASE, t.album COLLATE NOCASE, {TRACK_ORDER}")
         elif context == "favorites":
             rows = self.db.query("SELECT t.id FROM favorites f JOIN tracks t ON t.id=f.track_id "
-                                 "WHERE t.available=1 ORDER BY f.added_at, t.id")
+                                 "WHERE t.available=1 ORDER BY f.added_at, f.rowid")
         else:
             raise ValidationFailed("context must be playlist:<id>, album:<name>, artist:<name>, library or favorites")
         ids = [r["id"] for r in rows]
@@ -568,8 +568,9 @@ class Library:
 
     def export_playlists(self) -> int:
         """(Re)write ``playlists/<name>--<id>.m3u8`` for every playlist; only files whose content
-        changed are written. Exports of playlists that no longer exist are removed (local) or
-        moved to ``playlists/deleted/`` (cloud, when the deletion policy is ``keep``)."""
+        changed are written. Exports of playlists that no longer exist are moved to
+        ``playlists/deleted/`` when setting ``sync.deletion_policy`` is ``keep`` (default) and
+        deleted when it is ``mirror`` (ARCHITECTURE §6, CR-SYNC-4)."""
         out_dir = self.paths.playlists
         out_dir.mkdir(parents=True, exist_ok=True)
         wanted: dict[str, str] = {}
@@ -605,9 +606,8 @@ class Library:
         for f in out_dir.glob("*--*.m3u8"):
             if f.name in wanted:
                 continue
-            pid = f.stem.rsplit("--", 1)[-1]
             try:
-                if pid.startswith("pl_") and policy == "keep":
+                if policy != "mirror":  # CR-SYNC-4: keep a copy of every vanished playlist
                     (out_dir / "deleted").mkdir(exist_ok=True)
                     os.replace(f, out_dir / "deleted" / f.name)
                 else:
@@ -654,7 +654,7 @@ class Library:
 
     def favorites(self) -> list[dict]:
         rows = self.db.query("SELECT t.*, 1 AS favorite FROM favorites f JOIN tracks t ON t.id=f.track_id "
-                             "ORDER BY f.added_at, t.id")
+                             "ORDER BY f.added_at, f.rowid")
         return [self.track_dict(r) for r in rows]
 
     def record_play(self, track_id: str, duration_played_ms: int, context: str | None,

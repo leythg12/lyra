@@ -86,7 +86,7 @@ class RegistrationTest(SyncHarness):
         self.assertIn(new, self.db.get_state(K.CLAIM_URL))
 
     def test_cloud_down_at_start_never_raises(self) -> None:
-        a = self.make_agent(api_base=free_port_url() + "/api/v1")
+        a = self.make_agent(api_base=free_port_url() + "/api/v1", connect_timeout=0.3)
         for _ in range(3):
             self.assertFalse(a.heartbeat_once())
         self.assertFalse(a.registered)
@@ -118,7 +118,7 @@ class HeartbeatTest(SyncHarness):
 
     def test_core_unreachable_reports_stopped_and_fails_commands(self) -> None:
         self.agent = self.make_agent()
-        self.agent.local_core = LocalCoreClient(free_port_url(), timeout=1)
+        self.agent.local_core = LocalCoreClient(free_port_url(), timeout=0.3, command_timeout=0.3)
         self.claimed_agent()
         state = self.cloud.heartbeats[-1]["state"]
         self.assertEqual(state["playback"]["state"], "stopped")

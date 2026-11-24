@@ -10,6 +10,8 @@
 # cloud-init (trixie: applies the Imager customisation on first boot), NetworkManager-wait-online
 # (only lyra-sync waits for it; playback never does).
 
+mask    mpd.socket                     # listens on 0.0.0.0:6600, bypassing mpd.conf bind_to_address
+disable bluealsa-aplay.service         # A2DP *sink* player; LYRA is an A2DP source
 mask    triggerhappy.service           # hotkey daemon, no keyboard on an appliance
 mask    triggerhappy.socket
 mask    ModemManager.service           # no modem; ~6 MB RSS

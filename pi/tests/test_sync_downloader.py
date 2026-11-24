@@ -67,6 +67,7 @@ class ResumeTest(SyncHarness):
         self.assertEqual(sha((self.paths.music / row["rel_path"]).read_bytes()), self.t["sha256"])
 
     def test_orphan_parts_cleaned(self) -> None:
+        self.agent.engine.run_once(download=False)      # queue the track, no download
         (self.paths.cache / "trk_orphan0000000000000.part").write_bytes(b"x")
         self.part.write_bytes(b"y")
         self.assertEqual(self.agent.downloader.cleanup_orphan_parts(), 1)

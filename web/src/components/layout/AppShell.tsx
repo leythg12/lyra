@@ -130,21 +130,21 @@ function isTyping(t: EventTarget | null) {
 
 /** Standard page header. */
 export function PageHeader({ title, subtitle, actions, eyebrow, back }: {
-  title: React.ReactNode; subtitle?: React.ReactNode; actions?: React.ReactNode; eyebrow?: string; back?: { to: string; label: string };
+  title?: React.ReactNode; subtitle?: React.ReactNode; actions?: React.ReactNode; eyebrow?: string; back?: { to: string; label: string };
 }) {
   return (
     <div className="page-header">
       {back && (
         <NavLink to={back.to} className="page-header__back"><Icon name="chevronLeft" size={16} /> {back.label}</NavLink>
       )}
-      <div className="page-header__row">
+      {(title || actions) && <div className="page-header__row">
         <div className="stack gap-1 grow">
           {eyebrow && <span className="eyebrow">{eyebrow}</span>}
           <h1 className="t-title">{title}</h1>
           {subtitle && <p className="t-muted">{subtitle}</p>}
         </div>
         {actions && <div className="page-header__actions">{actions}</div>}
-      </div>
+      </div>}
     </div>
   );
 }

@@ -48,7 +48,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(cm.exception.code, "rate_limited")
 
     def test_network_errors(self) -> None:
-        down = c.CloudClient(free_port_url() + "/api/v1", "x.y", connect_timeout=1, read_timeout=1)
+        down = c.CloudClient(free_port_url() + "/api/v1", "x.y", connect_timeout=0.3, read_timeout=1)
         with self.assertRaises(c.NetworkError):
             down.get_json("/device/sync/changes", {"since": 0})
         self.cloud.offline = True

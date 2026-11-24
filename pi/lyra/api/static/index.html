@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0b">
+<title>LYRA</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">LYRA</div>
+  <div class="conn" id="conn" title="Connection to this LYRA">●</div>
+</header>
+<main id="main">
+  <section id="v-now" class="view">
+    <div class="np">
+      <div class="art" id="np-art"><div class="art-ph">♪</div></div>
+      <div class="np-meta">
+        <h1 id="np-title">Nothing playing</h1>
+        <p id="np-sub" class="muted">Pick something from your library</p>
+      </div>
+      <div class="seek">
+        <span id="np-pos" class="time">0:00</span>
+        <input type="range" id="np-seek" min="0" max="1000" value="0" aria-label="Seek">
+        <span id="np-dur" class="time">0:00</span>
+      </div>
+      <div class="controls">
+        <button class="icon" id="b-shuffle" aria-label="Shuffle" title="Shuffle">⤮</button>
+        <button class="icon" id="b-prev" aria-label="Previous">⏮</button>
+        <button class="play" id="b-play" aria-label="Play/Pause">▶</button>
+        <button class="icon" id="b-next" aria-label="Next">⏭</button>
+        <button class="icon" id="b-repeat" aria-label="Repeat" title="Repeat">↻</button>
+      </div>
+      <div class="vol"><span class="muted">🔈</span><input type="range" id="np-vol" min="0" max="100" aria-label="Volume"><span id="np-volv" class="time">0</span></div>
+      <div class="row-opts">
+        <label>Output
+          <select id="np-output"><option value="analog">3.5 mm jack</option><option value="bluetooth">Bluetooth</option></select>
+        </label>
+        <label>Sleep
+          <select id="np-sleep"><option value="0">Off</option><option value="15">15 min</option><option value="30">30 min</option><option value="45">45 min</option><option value="60">1 h</option><option value="90">90 min</option></select>
+        </label>
+        <label>Crossfade
+          <select id="np-xfade"><option value="0">Off</option><option value="2">2 s</option><option value="4">4 s</option><option value="6">6 s</option><option value="8">8 s</option><option value="12">12 s</option></select>
+        </label>
+      </div>
+      <p id="np-note" class="note"></p>
+    </div>
+  </section>
+
+  <section id="v-library" class="view" hidden>
+    <input type="search" id="lib-q" class="search" placeholder="Search songs, artists, albums" autocomplete="off">
+    <div class="seg" id="lib-seg">
+      <button data-k="tracks" class="on">Songs</button><button data-k="artists">Artists</button><button data-k="albums">Albums</button><button data-k="favorites">Favorites</button>
+    </div>
+    <div id="lib-crumb" class="crumb" hidden></div>
+    <ul id="lib-list" class="list"></ul>
+    <button id="lib-more" class="ghost" hidden>Load more</button>
+  </section>
+
+  <section id="v-playlists" class="view" hidden>
+    <div id="pl-head" class="crumb" hidden></div>
+    <ul id="pl-list" class="list"></ul>
+  </section>
+
+  <section id="v-bt" class="view" hidden>
+    <div class="card">
+      <h2>Audio output</h2>
+      <div class="seg" id="out-seg"><button data-o="analog">3.5 mm jack</button><button data-o="bluetooth">Bluetooth</button></div>
+      <p id="out-note" class="muted small"></p>
+    </div>
+    <div class="card">
+      <div class="card-h"><h2>Bluetooth speakers</h2><button id="bt-scan" class="ghost">Scan</button></div>
+      <p id="bt-adapter" class="muted small"></p>
+      <ul id="bt-list" class="list"></ul>
+    </div>
+  </section>
+
+  <section id="v-device" class="view" hidden>
+    <div class="card">
+      <h2>LYRA Connect</h2>
+      <p class="muted small">Device ID</p>
+      <p id="dv-id" class="mono"></p>
+      <div id="dv-claim"></div>
+    </div>
+    <div class="card"><h2>Device</h2><dl id="dv-stats" class="stats"></dl></div>
+    <div class="card"><div class="card-h"><h2>Diagnostics</h2><button id="dv-diag" class="ghost">Run</button></div><ul id="dv-checks" class="list"></ul></div>
+    <div class="card"><div class="card-h"><h2>Library</h2><button id="dv-rescan" class="ghost">Rescan local folder</button></div><p id="dv-lib" class="muted small"></p></div>
+  </section>
+</main>
+
+<div class="mini" id="mini" hidden>
+  <div class="mini-t"><b id="mini-title"></b><span id="mini-sub" class="muted"></span></div>
+  <button class="icon" id="mini-play" aria-label="Play/Pause">▶</button>
+</div>
+<nav class="tabs">
+  <a href="#now" data-v="now">Now</a>
+  <a href="#library" data-v="library">Library</a>
+  <a href="#playlists" data-v="playlists">Playlists</a>
+  <a href="#bt" data-v="bt">Speakers</a>
+  <a href="#device" data-v="device">Device</a>
+</nav>
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

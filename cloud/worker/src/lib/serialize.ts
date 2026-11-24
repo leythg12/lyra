@@ -1,4 +1,4 @@
-import type { Command, Device, DeviceState, SyncReport, Track, Upload, UploadPartRecord, User } from "@lyra/api-types";
+﻿import type { Command, Device, DeviceState, SyncReport, SyncTrack, Upload, UploadPartRecord, User } from "@lyra/api-types";
 import type { CommandRow, DeviceRow, SyncReportRow, TrackRow, UploadRow, UserRow } from "./rows";
 
 export const ONLINE_WINDOW_MS = 45_000;
@@ -8,10 +8,10 @@ export function userOut(u: UserRow): User {
 }
 
 /** `ctx` selects which artwork URL is advertised: user API (cookie) or device API (bearer). */
-export function trackOut(t: TrackRow, ctx: "user" | "device" = "user"): Track {
+export function trackOut(t: TrackRow, ctx: "user" | "device" = "user"): SyncTrack {
   const hasArt = Boolean(t.artwork_r2_key && t.artwork_sha256);
   const base = ctx === "user" ? "/api/v1/tracks" : "/api/v1/device/tracks";
-  return {
+  const out: SyncTrack = {
     id: t.id,
     title: t.title,
     artist: t.artist,
@@ -32,6 +32,9 @@ export function trackOut(t: TrackRow, ctx: "user" | "device" = "user"): Track {
     created_at: t.created_at,
     updated_at: t.updated_at,
   };
+  // CR-SYNC-1: the device feed carries the artwork content address for dedupe.
+  if (ctx === "device") out.artwork_sha256 = hasArt ? t.artwork_sha256 : null;
+  return out;
 }
 
 export function shortDeviceId(id: string): string {

@@ -3,6 +3,7 @@
 mpd
 bluez
 bluez-alsa-utils
+pi-bluetooth
 alsa-utils
 avahi-daemon
 python3

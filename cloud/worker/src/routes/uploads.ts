@@ -279,23 +279,21 @@ uploadData.put("/:id/parts/:n/data", async (c) => {
   assertPending(u);
   if (n < 1 || n > u.part_count) fail(`part_number must be 1..${u.part_count}`);
   const expected = expectedPartSize(u, n);
+  // The runtime guarantees the body length equals Content-Length, so checking the header enforces
+  // the exact part size while the body is streamed straight into R2 (never buffered).
   const declared = c.req.header("content-length");
-  if (declared !== undefined && Number(declared) !== expected) {
+  if (declared === undefined || !/^\d+$/.test(declared)) throw new ApiError("bad_request", "Content-Length header is required");
+  if (Number(declared) !== expected) {
     throw new ApiError(Number(declared) > expected ? "payload_too_large" : "validation_failed", `Part ${n} must be exactly ${expected} bytes`);
   }
   const body = c.req.raw.body;
   if (!body) fail("Missing part body");
-  // FixedLengthStream gives R2 a known length and errors if the client sends more/less bytes.
-  const fixed = new FixedLengthStream(expected);
-  const piping = body.pipeTo(fixed.writable).catch(() => undefined);
   const mpu = env.MUSIC.resumeMultipartUpload(u.r2_key, u.r2_upload_id);
   let part: R2UploadedPart;
   try {
-    part = await mpu.uploadPart(n, fixed.readable);
+    part = await mpu.uploadPart(n, body);
   } catch (e) {
     throw new ApiError("bad_request", `Part upload failed: ${String((e as Error).message ?? e).slice(0, 200)}`);
-  } finally {
-    await piping;
   }
   // Recorded server-side too, so resume works even if the browser never reports the etag.
   await recordPart(env.DB, u.id, n, part.etag, expected);

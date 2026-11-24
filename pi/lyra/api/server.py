@@ -971,6 +971,15 @@ class _Server(ThreadingHTTPServer):
     allow_reuse_address = True
     request_queue_size = 32
 
+    def server_bind(self) -> None:
+        # HTTPServer.server_bind() calls socket.getfqdn(), a (reverse) name lookup that can
+        # stall for seconds without network. We never need the FQDN.
+        import socketserver
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = port
+
     def handle_error(self, request: Any, client_address: Any) -> None:
         log.debug("connection error from %s", client_address[0] if client_address else "?", exc_info=True)
 
@@ -994,7 +1003,7 @@ class ApiServer:
         return f"http://{h}:{self.port}"
 
     def start(self) -> "ApiServer":
-        self._thread = threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.5},
+        self._thread = threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.2},
                                         name="local-api", daemon=True)
         self._thread.start()
         log.info("local API listening on %s:%d", self.host, self.port)

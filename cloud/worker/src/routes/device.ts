@@ -1,4 +1,4 @@
-import { ID_PATTERN, type HeartbeatResponse, type SyncChangesResponse, type SyncPlaylist } from "@lyra/api-types";
+﻿import { ID_PATTERN, type HeartbeatResponse, type SyncChangesResponse, type SyncPlaylist } from "@lyra/api-types";
 import { Hono } from "hono";
 import { publicUrl, type AppEnv, type Env } from "../env";
 import { authRateLimit, requireDevice } from "../lib/auth";
@@ -19,8 +19,8 @@ export const HEARTBEAT_INTERVAL_S = 15;
 export const SYNC_INTERVAL_S = 300;
 const MAX_STATE_BYTES = 32 * 1024;
 
-/** Response extension (see docs/CONTRACT_REQUESTS.md): page token for full-snapshot pagination. */
-export type SyncChangesPage = SyncChangesResponse & { next_page: string | null };
+/** next_cursor is always present (null on the last page) in Worker responses. */
+export type SyncChangesPage = SyncChangesResponse & { next_cursor: string | null };
 
 function claimInfo(env: Env, code: string, expiresAt: string) {
   const display = formatClaimCode(code);
@@ -216,16 +216,23 @@ device.post("/commands/:id/ack", async (c) => {
 
 // ---- sync ---------------------------------------------------------------------------------------
 
-interface SnapshotPage { r: number; ph: "t" | "p"; a: string }
+/** Opaque `next_cursor` tokens: a full-snapshot position, or the last change seq of an incremental page. */
+interface SnapshotPage { k?: "s"; r: number; ph: "t" | "p"; a: string }
+interface IncrementalPage { k: "i"; s: number }
 
-function decodePage(s: string): SnapshotPage {
+function decodePage(s: string): SnapshotPage | IncrementalPage {
   try {
-    const v = JSON.parse(b64urlDecodeString(s)) as SnapshotPage;
-    if (typeof v.r === "number" && (v.ph === "t" || v.ph === "p") && typeof v.a === "string") return v;
+    const v = JSON.parse(b64urlDecodeString(s)) as SnapshotPage | IncrementalPage;
+    if (v.k === "i" && Number.isSafeInteger(v.s) && v.s >= 0) return v;
+    if (v.k !== "i" && typeof v.r === "number" && (v.ph === "t" || v.ph === "p") && typeof v.a === "string") return v;
   } catch {
     /* fallthrough */
   }
-  throw new ApiError("bad_request", "Invalid page token");
+  throw new ApiError("bad_request", "Invalid cursor token");
+}
+
+function encodePage(p: SnapshotPage | IncrementalPage): string {
+  return b64urlEncodeString(JSON.stringify(p));
 }
 
 function syncPlaylistOut(p: PlaylistRow, ids: string[]): SyncPlaylist {
@@ -251,15 +258,18 @@ device.get("/sync/changes", async (c) => {
   const db = c.env.DB;
   const since = queryInt(c.req.query("since"), "since", 0, 0, Number.MAX_SAFE_INTEGER);
   const limit = queryInt(c.req.query("limit"), "limit", 100, 1, 500);
-  const pageToken = c.req.query("page");
+  const rawToken = c.req.query("cursor") || undefined; // opaque next_cursor from the previous page (same `since`)
+  const token = rawToken ? decodePage(rawToken) : null;
   const rev = await libraryRevision(db, uid);
   const retention = await db.prepare("SELECT pruned_through FROM change_retention WHERE user_id = ?1").bind(uid).first<{ pruned_through: number }>();
   const prunedThrough = retention?.pruned_through ?? 0;
 
-  const full = since === 0 || Boolean(pageToken) || d.sync_cursor < 0 || since > rev || since < prunedThrough;
+  const full = token
+    ? token.k !== "i"
+    : since === 0 || d.sync_cursor < 0 || since > rev || since < prunedThrough;
 
   if (full) {
-    const page: SnapshotPage = pageToken ? decodePage(pageToken) : { r: rev, ph: "t", a: "" };
+    const page: SnapshotPage = token && token.k !== "i" ? token : { r: rev, ph: "t", a: "" };
     let tracks: TrackRow[] = [];
     let pls: PlaylistRow[] = [];
     let next: SnapshotPage | null = null;
@@ -291,19 +301,21 @@ device.get("/sync/changes", async (c) => {
       deleted_track_ids: [],
       playlists: await playlistsWithTracks(db, pls),
       deleted_playlist_ids: [],
-      next_page: next ? b64urlEncodeString(JSON.stringify(next)) : null,
+      next_cursor: next ? encodePage({ k: "s", ...next }) : null,
     };
     return json(resp);
   }
 
-  // Incremental: raw change rows after `since`, deduplicated, answered with the current state.
+  // Incremental: raw change rows after `since` (or after the token position), deduplicated,
+  // answered with the current state.
+  const after = token && token.k === "i" ? Math.max(token.s, since) : since;
   const rows = await db
     .prepare("SELECT seq, entity, entity_id FROM changes WHERE user_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3")
-    .bind(uid, since, limit + 1)
+    .bind(uid, after, limit + 1)
     .all<{ seq: number; entity: "track" | "playlist"; entity_id: string }>();
   const pageRows = rows.results.slice(0, limit);
   const hasMore = rows.results.length > limit;
-  const cursor = pageRows.length ? pageRows[pageRows.length - 1].seq : since;
+  const cursor = pageRows.length ? pageRows[pageRows.length - 1].seq : after;
   const trackIds = [...new Set(pageRows.filter((r) => r.entity === "track").map((r) => r.entity_id))];
   const playlistIds = [...new Set(pageRows.filter((r) => r.entity === "playlist").map((r) => r.entity_id))];
   const [tr, pr] = await db.batch<Record<string, unknown>>([
@@ -323,7 +335,7 @@ device.get("/sync/changes", async (c) => {
     deleted_track_ids: trackIds.filter((id) => !liveT.has(id)),
     playlists: await playlistsWithTracks(db, livePls),
     deleted_playlist_ids: playlistIds.filter((id) => !liveP.has(id)),
-    next_page: null,
+    next_cursor: hasMore ? encodePage({ k: "i", s: cursor }) : null,
   };
   return json(resp);
 });
@@ -392,7 +404,7 @@ device.post("/sync/report", async (c) => {
   const errors = clipStrings(body.errors ?? [], 50, 500);
   let corrupt: string[] = [];
   if (body.corrupt_track_ids !== undefined) {
-    if (!Array.isArray(body.corrupt_track_ids) || body.corrupt_track_ids.length > 1000) fail("corrupt_track_ids must be an array (≤ 1000)");
+    if (!Array.isArray(body.corrupt_track_ids) || body.corrupt_track_ids.length > 1000) fail("corrupt_track_ids must be an array (â‰¤ 1000)");
     corrupt = [...new Set(body.corrupt_track_ids.filter((x: unknown): x is string => typeof x === "string" && x.length <= 64))];
   }
   const now = nowIso();

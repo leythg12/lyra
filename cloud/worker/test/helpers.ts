@@ -1,4 +1,4 @@
-import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+﻿import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import worker from "../src/index";
 import type { Env } from "../src/env";
@@ -110,10 +110,10 @@ export async function sha256(data: Uint8Array): Promise<string> {
 }
 
 export const META = {
-  title: "Song", artist: "Artist", album: "Album", album_artist: null, track_number: 1, disc_number: 1, year: 2020, genre: "Rock", duration_ms: 180000,
+  title: "Song", artist: "Artist", album: "Album", album_artist: null as string | null, track_number: 1, disc_number: 1, year: 2020, genre: "Rock", duration_ms: 180000,
 };
 
-/** Full binding-mode upload: create → part URLs → PUT parts → record → complete. Returns the track. */
+/** Full binding-mode upload: create â†’ part URLs â†’ PUT parts â†’ record â†’ complete. Returns the track. */
 export async function uploadTrack(
   c: Client,
   opts: { filename?: string; data?: Uint8Array; metadata?: Partial<typeof META>; format?: "mp3" | "flac" | "wav" | "m4a" | "ogg"; seed?: number } = {},
