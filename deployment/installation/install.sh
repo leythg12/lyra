@@ -18,14 +18,16 @@
 #   --hostname NAME    hostname to set (default: lyra)
 #   --keep-hostname    leave the hostname alone
 #   --keep-kms         keep dtoverlay=vc4-kms-v3d enabled in config.txt
+#   --no-screen        do not enable the 3.5" SPI touchscreen (no piscreen overlay, lyra-screen disabled)
 #   --force            continue on an unsupported architecture / OS release
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$(cd "$SCRIPT_DIR/../.." && pwd)"
-IMAGE=0 UPDATE=0 NO_APT=0 NO_START=0 FORCE=0 KEEP_KMS=0
+IMAGE=0 UPDATE=0 NO_APT=0 NO_START=0 FORCE=0 KEEP_KMS=0 NO_SCREEN=0
 HOSTNAME_WANTED="lyra" KEEP_HOSTNAME=0
 LYRA_USER=lyra
+SCREEN_USER=lyra-screen
 PREFIX=/opt/lyra
 LIBDIR=/usr/local/lib/lyra
 STATE=/var/lib/lyra
@@ -46,14 +48,17 @@ while [ $# -gt 0 ]; do
         --hostname) HOSTNAME_WANTED="$2"; shift ;;
         --keep-hostname) KEEP_HOSTNAME=1 ;;
         --keep-kms) KEEP_KMS=1 ;;
+        --no-screen) NO_SCREEN=1 ;;
         --force) FORCE=1 ;;
-        -h|--help) sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
     shift
 done
 
 [ "$(id -u)" = 0 ] || die "run as root (sudo $0)"
+# --no-screen is remembered so update.sh (install.sh --update) keeps the touchscreen off.
+if [ "$UPDATE" = 1 ] && [ -f /etc/lyra/no-screen ]; then NO_SCREEN=1; fi
 [ -f "$SRC/pi/lyra/__init__.py" ] || die "LYRA sources not found in $SRC (use --src)"
 
 # ---- platform checks ---------------------------------------------------------------------------
@@ -187,6 +192,19 @@ create_user() {
     done
     # MPD reads the music library (group lyra, dirs 0750 / files 0640) but never the device dir.
     if id mpd >/dev/null 2>&1; then usermod -a -G "$LYRA_USER" mpd; fi
+    # Touchscreen UI: own unprivileged user; framebuffer (video) + touch input (input) only. It
+    # reaches lyra-core over loopback HTTP and NetworkManager via polkit - no access to the
+    # music library, the database or the device credentials.
+    if ! getent group "$SCREEN_USER" >/dev/null; then groupadd --system "$SCREEN_USER"; fi
+    if ! id "$SCREEN_USER" >/dev/null 2>&1; then
+        useradd --system --gid "$SCREEN_USER" --home-dir /var/lib/lyra-screen --no-create-home \
+            --shell /usr/sbin/nologin --comment "LYRA touchscreen UI" "$SCREEN_USER"
+        log "created system user $SCREEN_USER"
+    fi
+    for g in video input; do
+        getent group "$g" >/dev/null || groupadd --system "$g"
+        usermod -a -G "$g" "$SCREEN_USER"
+    done
 }
 
 state_dirs() {
@@ -233,7 +251,7 @@ install_code() {
     echo "${version}${rev:+ ($rev)}" > "$PREFIX/VERSION"
     mkdir -p "$PREFIX/docs"
     local doc
-    for doc in OS.md FIRST_BOOT.md; do
+    for doc in OS.md FIRST_BOOT.md SCREEN.md; do
         [ -f "$SRC/docs/$doc" ] && install -m 0644 "$SRC/docs/$doc" "$PREFIX/docs/$doc"
     done
     log "installed LYRA $version to $PREFIX"
@@ -250,7 +268,7 @@ install_scripts() {
 install_units() {
     local u
     for u in lyra-firstboot.service lyra-core.service lyra-sync.service lyra-backup.service \
-             lyra-backup.timer lyra-wifi-import.service; do
+             lyra-backup.timer lyra-wifi-import.service lyra-screen.service; do
         install_file "pi/os/systemd/$u" "/etc/systemd/system/$u" 0644
     done
     install_file pi/os/systemd/mpd.service.d/lyra.conf /etc/systemd/system/mpd.service.d/lyra.conf 0644
@@ -271,7 +289,11 @@ install_configs() {
     fi
     if [ -d /etc/polkit-1/rules.d ] || [ -d /usr/share/polkit-1 ]; then
         install_file pi/os/polkit/50-lyra.rules /etc/polkit-1/rules.d/50-lyra.rules 0644
+        install_file pi/os/polkit/50-lyra-network.rules /etc/polkit-1/rules.d/50-lyra-network.rules 0644
+    else
+        warn "polkit not installed - the touchscreen cannot manage Wi-Fi or reboot (apt install polkitd)"
     fi
+    install_file pi/os/dbus/lyra-bluetooth.conf /etc/dbus-1/system.d/lyra-bluetooth.conf 0644
     mkdir -p /var/log/journal   # Storage=persistent
 }
 
@@ -291,6 +313,11 @@ boot_config() {
     if [ -f "$cfg" ]; then
         set_block "$cfg" system "$SRC/pi/os/system/config-txt-lyra.snippet"
         if [ ${#AUDIO_SNIPPETS[@]} -gt 0 ]; then set_block "$cfg" audio "${AUDIO_SNIPPETS[@]}"; fi
+        if [ "$NO_SCREEN" = 0 ]; then
+            set_block "$cfg" screen "$SRC/pi/os/screen/config-txt-screen.snippet"
+        else
+            set_block "$cfg" screen   # empty block: removes a previously installed screen overlay
+        fi
         if [ "$KEEP_KMS" = 0 ] && grep -qE '^dtoverlay=vc4-kms-v3d' "$cfg"; then
             sed -i -E 's/^(dtoverlay=vc4-kms-v3d.*)$/#lyra-disabled# \1/' "$cfg"
             REBOOT_NEEDED=1
@@ -369,6 +396,7 @@ configure_services() {
     for u in lyra-firstboot.service lyra-wifi-import.service lyra-core.service lyra-sync.service lyra-backup.timer; do
         sysd enable "$u"
     done
+    if [ "$NO_SCREEN" = 0 ]; then sysd enable lyra-screen.service; else sysd disable lyra-screen.service; fi
     if [ "$IMAGE" = 0 ]; then
         systemctl daemon-reload
         sysctl -q --system >/dev/null 2>&1 || warn "sysctl --system failed"
@@ -376,6 +404,7 @@ configure_services() {
         systemctl restart systemd-journald >/dev/null 2>&1 || true
         systemctl reload-or-restart avahi-daemon >/dev/null 2>&1 || true
         systemctl reload NetworkManager >/dev/null 2>&1 || true
+        systemctl reload dbus >/dev/null 2>&1 || true          # lyra-bluetooth.conf
     fi
 }
 
@@ -391,6 +420,10 @@ start_services() {
     systemctl start lyra-firstboot.service || warn "lyra-firstboot failed (see: journalctl -u lyra-firstboot)"
     systemctl restart lyra-core.service || warn "lyra-core failed to start (see: lyra logs core)"
     systemctl restart lyra-sync.service || warn "lyra-sync failed to start (see: lyra logs sync)"
+    if [ "$NO_SCREEN" = 0 ]; then
+        # Without the panel (or before the first reboot that loads the overlay) it exits cleanly.
+        systemctl restart lyra-screen.service || warn "lyra-screen failed to start (see: lyra logs screen)"
+    fi
     systemctl start lyra-backup.timer || true
     echo
     /usr/local/bin/lyra id || warn "device identity not available yet"
@@ -420,6 +453,7 @@ main() {
     boot_config
     set_hostname
     configure_services
+    if [ "$NO_SCREEN" = 1 ]; then mkdir -p /etc/lyra; touch /etc/lyra/no-screen; else rm -f /etc/lyra/no-screen; fi
     sort -u "$MANIFEST" -o "$MANIFEST"
     if [ "$IMAGE" = 1 ]; then image_safety_check; fi
     start_services

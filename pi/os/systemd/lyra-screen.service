@@ -1,0 +1,66 @@
+# LYRA touchscreen UI (480x320 SPI display). Talks to lyra-core only through the local API on
+# loopback; Wi-Fi via nmcli (polkit: 50-lyra-network.rules). Exits cleanly when no SPI display
+# is attached, so headless LYRA devices are unaffected.
+[Unit]
+Description=LYRA touchscreen UI
+Documentation=file:///opt/lyra/docs/SCREEN.md
+After=lyra-core.service systemd-udev-settle.service
+# Wants= (not Requires=): if lyra-core is down or restarting, the screen keeps running and shows
+# "Connecting..." (retrying every 5 s) instead of being stopped together with lyra-core.
+Wants=lyra-core.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=lyra-screen
+Group=lyra-screen
+SupplementaryGroups=video input
+# Calibration lives in /var/lib/lyra-screen (created and owned by systemd).
+StateDirectory=lyra-screen
+StateDirectoryMode=0750
+# Hide the blinking console cursor on the framebuffer console (privileged, best effort).
+ExecStartPre=-+/bin/sh -c 'echo 0 > /sys/class/graphics/fbcon/cursor_blink'
+# Give the SPI panel / touch drivers a moment after boot.
+ExecStartPre=/bin/sleep 2
+ExecStart=/usr/bin/python3 -m lyra.screen
+Environment=PYTHONPATH=/opt/lyra
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+Environment=LYRA_CONFIG=/etc/lyra/lyra.conf
+# pygame 2 (SDL2) has no "fbcon" video driver: lyra-screen renders off-screen and writes the
+# framebuffer (auto-detected /dev/fbN of the SPI panel; override with LYRA_SCREEN_FBDEV) itself.
+# SDL must never open an audio device - ALSA belongs to MPD.
+Environment=SDL_VIDEODRIVER=dummy
+Environment=SDL_AUDIODRIVER=dummy
+Environment=PYGAME_HIDE_SUPPORT_PROMPT=1
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+# RAM budget for the UI process (target < 80 MB).
+MemoryMax=80M
+OOMScoreAdjust=100
+# Hardening. AF_UNIX: D-Bus for nmcli/systemctl (polkit); AF_INET(6): loopback HTTP to lyra-core.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=char-fb rw
+DeviceAllow=char-input r
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

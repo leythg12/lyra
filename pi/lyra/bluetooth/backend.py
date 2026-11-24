@@ -39,6 +39,10 @@ class BluetoothBackend:
         Raises AdapterUnavailable if it cannot be made usable."""
         raise NotImplementedError
 
+    def power_off(self) -> None:
+        """Power the adapter off (user switched Bluetooth off). Pairings are kept by BlueZ."""
+        raise NotImplementedError
+
     def devices(self) -> list[dict]:
         """All devices BlueZ currently knows (paired + recently discovered)."""
         raise NotImplementedError

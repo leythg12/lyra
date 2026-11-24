@@ -14,3 +14,9 @@ rfkill
 iw
 ca-certificates
 curl
+# Touchscreen UI (lyra-screen) + non-root Wi-Fi/reboot via polkit
+python3-pygame
+python3-evdev
+fbset
+fonts-dejavu-core
+polkitd

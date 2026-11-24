@@ -2,7 +2,7 @@
 # lyra - LYRA OS command line helper (installed as /usr/local/bin/lyra).
 #
 #   lyra status                 services, device ID, network, storage
-#   lyra logs [core|sync|mpd|bt|firstboot|all] [-f]
+#   lyra logs [core|sync|screen|mpd|bt|firstboot|all] [-f]
 #   lyra diag [--offline]       JSON health checks (lyra.tools.diagnostics)
 #   lyra backup                 snapshot the database now
 #   lyra backups                list backups
@@ -11,7 +11,8 @@
 #   lyra wifi <ssid> [psk]      add/replace a Wi-Fi network (asks for the password if omitted)
 #   lyra wifi list|status       nearby networks / current connection
 #   lyra id                     LYRA device ID (never prints the secret)
-#   lyra restart                restart mpd, lyra-core, lyra-sync
+#   lyra restart                restart mpd, lyra-core, lyra-sync, lyra-screen
+#   lyra calibrate              recalibrate the touchscreen on next start of lyra-screen
 #   lyra version
 set -euo pipefail
 
@@ -60,7 +61,7 @@ unit_state() { systemctl is-active "$1" 2>/dev/null || true; }
 
 cmd_status() {
     printf '%-22s %s\n' "LYRA" "$(cat "$LYRA_PREFIX/VERSION" 2>/dev/null || echo '?')"
-    for u in lyra-core lyra-sync mpd bluetooth bluealsa avahi-daemon NetworkManager; do
+    for u in lyra-core lyra-sync lyra-screen mpd bluetooth bluealsa avahi-daemon NetworkManager; do
         printf '%-22s %s\n' "$u" "$(unit_state "$u")"
     done
     printf '%-22s %s\n' "lyra-backup.timer" "$(unit_state lyra-backup.timer)"
@@ -86,12 +87,13 @@ cmd_logs() {
             -f|--follow) follow=(-f) ;;
             core) units+=(-u lyra-core) ;;
             sync) units+=(-u lyra-sync) ;;
+            screen) units+=(-u lyra-screen) ;;
             mpd) units+=(-u mpd) ;;
             bt|bluetooth) units+=(-u bluetooth -u bluealsa) ;;
             firstboot) units+=(-u lyra-firstboot -u lyra-wifi-import) ;;
             backup) units+=(-u lyra-backup) ;;
-            all) units+=(-u lyra-core -u lyra-sync -u mpd -u bluetooth -u bluealsa -u lyra-firstboot -u lyra-wifi-import) ;;
-            *) die "unknown log selector '$a' (core|sync|mpd|bt|firstboot|backup|all)" ;;
+            all) units+=(-u lyra-core -u lyra-sync -u lyra-screen -u mpd -u bluetooth -u bluealsa -u lyra-firstboot -u lyra-wifi-import) ;;
+            *) die "unknown log selector '$a' (core|sync|screen|mpd|bt|firstboot|backup|all)" ;;
         esac
     done
     [ ${#units[@]} -gt 0 ] || units=(-u lyra-core -u lyra-sync)
@@ -155,7 +157,8 @@ case "$cmd" in
     update) need_root update; exec "$LYRA_LIB/update.sh" "$@" ;;
     wifi) cmd_wifi "$@" ;;
     id) cmd_id ;;
-    restart) need_root restart; systemctl restart mpd.service lyra-core.service lyra-sync.service ;;
+    restart) need_root restart; systemctl restart mpd.service lyra-core.service lyra-sync.service; systemctl try-restart lyra-screen.service ;;
+    calibrate) need_root calibrate; rm -f /var/lib/lyra-screen/touch-calibration.json; systemctl try-restart lyra-screen.service; echo "Tap the crosses on the touchscreen." ;;
     version|--version) cat "$LYRA_PREFIX/VERSION" 2>/dev/null || echo unknown ;;
     help|-h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown command '$cmd' (try: lyra help)" ;;

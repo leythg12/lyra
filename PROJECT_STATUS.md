@@ -22,6 +22,11 @@ enforced by test), unique persistent device identity (no MAC), claim via code/QR
 SHA-256-verified sync with Range resume, exact playlist ordering, keep/mirror deletion policy,
 remote control, Bluetooth + 3.5 mm output switching with safe fallback, playback resume after reboot.
 
+**v1.1 — touchscreen (branch `feature/touchscreen`):** `lyra-screen` UI for the GeeekPi 3.5" SPI display
+(Now Playing / Library / Settings with Wi-Fi, Bluetooth and System management, on-screen keyboard,
+touch calibration), lyra-core paging + Bluetooth power/battery endpoints, systemd unit, polkit/D-Bus
+policies, installer + image integration. See docs/SCREEN.md.
+
 ## Features being developed
 None in v1. Deferred items with reasons: docs/FEATURES.md (equalizer, favorites sync, OTA updates…).
 
@@ -34,7 +39,8 @@ fake BT adapter forgets pairings across restart) — see docs/TEST_REPORT.md.
 |---|---|---|
 | Cloud Worker (workerd + local D1/R2) | `cd cloud/worker && npx vitest run` | **53/53 passed**; `tsc --noEmit` clean |
 | Web | `cd web && npm test` / `npm run build` | **60/60 passed**; build OK (initial JS 76 KB gz) |
-| Pi (unittest) | `python -m unittest discover -s pi/tests -t pi` | **305 OK, 1 skipped** (0600-mode test, Windows only; passes on WSL Linux) |
+| Pi (unittest) | `python -m unittest discover -s pi/tests -t pi` | **338 OK** on Python 3.11 + pygame (1 skip: 0600-mode test, Windows only). On Python 3.14 without pygame: 338 OK, 10 skipped (9 touchscreen UI tests need pygame). |
+| Touchscreen checks | `systemd-analyze verify lyra-screen.service` (systemd 259, WSL) / `build.sh --prepare-only` | unit verifies clean (exposure 3.9 OK); pinned pi-gen checkout + staging include the screen module, unit, policies and packages |
 | End-to-end simulation | `python tests/e2e/run_e2e.py` | **18/18 steps passed** (real wrangler dev + real Pi daemons with fake MPD/BT) |
 
 ## Tests failed
@@ -45,6 +51,8 @@ Image build & flash, boot, first-boot on device, Wi-Fi + reconnection, lyra.loca
 scan/pair/A2DP audio/reconnect, analogue jack audio, real MPD decoding of MP3/FLAC/WAV/AAC/OGG,
 gapless/crossfade audibility, power-cut reboot persistence, RAM/CPU/thermal measurement
 (all RAM figures in docs are **estimates**). Checklists: docs/AUDIO.md §10, docs/TEST_REPORT.md.
+Touchscreen: piscreen overlay + touch detection on a real GeeekPi panel, calibration, orientation/colours,
+SPI refresh rate, lyra-screen RSS (target < 80 MB), polkit grants against real NetworkManager/logind.
 
 ## Deployment requirements (owner action — no credentials available here)
 1. Cloudflare account with Workers, D1, R2; zone `leyth.dev` on Cloudflare.

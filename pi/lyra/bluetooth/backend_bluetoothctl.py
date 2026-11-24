@@ -180,6 +180,14 @@ class BluetoothctlBackend(BluetoothBackend):
             raise AdapterUnavailable(f"cannot power on Bluetooth adapter: {err}")
         return a
 
+    def power_off(self) -> None:
+        if not self.adapter()["present"]:
+            return
+        res = self._ctl("power", "off", timeout=8)
+        if self.adapter()["powered"]:
+            raise AdapterUnavailable("cannot power off Bluetooth adapter: "
+                                     + (parse.bluez_error(res.output) or "power off failed"))
+
     # ---- devices ------------------------------------------------------------------------
     def info(self, address: str) -> dict | None:
         addr = self._addr(address)

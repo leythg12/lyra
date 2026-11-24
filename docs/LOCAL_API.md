@@ -31,8 +31,8 @@ Track (local) = cloud Track fields + `{source,available,missing,corrupt,cloud_de
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/api/tracks?q=&artist=&album=&sort=&order=&limit=&offset=` | `{items,total}` only `available=1` unless `include_unavailable=1` |
-| GET | `/api/artists` | `{items:[{artist,track_count}]}` |
-| GET | `/api/albums?artist=` | `{items:[{album,artist,track_count}]}` |
+| GET | `/api/artists?limit=&offset=&prefix=` | `{items:[{artist,track_count}],total}`. Without `limit` the full list (backward compatible); `limit` 1–500 pages it (touchscreen). `prefix`: case-insensitive start (`A`, `Da`…) or `#` = not starting with A–Z. |
+| GET | `/api/albums?artist=&limit=&offset=&prefix=` | `{items:[{album,artist,track_count,artwork_track_id}],total}`; paging/prefix as for artists |
 | GET | `/api/artwork/<track_id>` / `/api/playlist-artwork/<playlist_id>` | image or 404 |
 | GET | `/api/playlists` | `{items:[{id,name,description,source,track_count,available_count,updated_at}]}` |
 | GET | `/api/playlists/<id>` | playlist + `tracks` (ordered, unavailable entries included with `available:false`) |
@@ -62,12 +62,13 @@ All return the new PlayerState.
 |---|---|---|
 | GET | `/api/audio` | AudioState |
 | POST | `/api/audio/output` | `{output:"analog"|"bluetooth",address?}` → AudioState (bluetooth requires a connected or connectable device; otherwise `409 conflict`) |
-| GET | `/api/bluetooth/devices` | `{adapter:{powered,discovering,address},items:[{address,name,paired,trusted,connected,rssi:int|null,icon:string|null,preferred}]}` |
+| GET | `/api/bluetooth/devices` | `{adapter:{powered,discovering,address,enabled},items:[{address,name,paired,trusted,connected,rssi:int|null,icon:string|null,battery:int|null,preferred}]}`. `battery` = 0–100 when the headset reports it (BlueZ Battery1), else null. `enabled` = user switch (`POST /api/bluetooth/power`). |
 | POST | `/api/bluetooth/scan` | `{seconds:5-30}` → starts discovery (non-blocking) `202` |
 | POST | `/api/bluetooth/pair` | `{address}` → pairs + trusts + connects → device |
 | POST | `/api/bluetooth/connect` | `{address}` → device; on success becomes preferred and output switches to bluetooth |
 | POST | `/api/bluetooth/disconnect` | `{address}` |
 | POST | `/api/bluetooth/forget` | `{address}` → removes pairing |
+| POST | `/api/bluetooth/power` | `{on:bool}` → `{adapter}`. Off: disconnects, powers the adapter down, disables auto-reconnect; persisted (setting `bluetooth.enabled`) across reboots. On: powers up and reconnects the preferred device. Used by the touchscreen; works from lyra.local too. |
 
 ## Settings
 | GET | `/api/settings` | all settings (keys of `lyra.config.DEFAULT_SETTINGS`) |

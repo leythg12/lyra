@@ -1,0 +1,17 @@
+# ---- LYRA touchscreen: GeeekPi 3.5" SPI TFT, 480x320, ILI9486 + XPT2046 touch ----
+# Merged into /boot/firmware/config.txt by install.sh (skip with --no-screen).
+#
+# The official "piscreen" overlay drives the panel through fbtft on SPI0 and ALSO registers the
+# XPT2046 touch controller (kernel name "ADS7846 Touchscreen") on SPI0 CE1 with pen IRQ on GPIO17.
+# Pins used: GPIO 8/9/10/11 (SPI0), 7 (CE1, touch), 17 (touch IRQ), 24 (DC), 25 (reset).
+# GPIO 18/19 are NOT used. (On the Pi 4 the 3.5 mm jack is not on the GPIO header at all unless
+# dtoverlay=audremap is set, which LYRA never does - analog audio is unaffected.)
+dtoverlay=piscreen,speed=16000000,rotate=90
+#
+# A second, separate "dtoverlay=ads7846,cs=1,penirq=25,..." line must NOT be added together with
+# piscreen: it would register a second touch controller on the same chip select (CE1) and put its
+# pen IRQ on GPIO25, which piscreen uses as the panel RESET line - the touch driver would then fail
+# to probe or the panel would reset on every touch. Touch axis orientation/scale is handled in
+# software by lyra-screen's 4-point calibration, so no xmin/xmax/swapxy parameters are needed.
+# Only if your board turns out NOT to be piscreen-compatible (no touch device appears in
+# `cat /proc/bus/input/devices`), use the board vendor's overlay instead of piscreen.

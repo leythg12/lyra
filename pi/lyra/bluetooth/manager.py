@@ -166,8 +166,40 @@ class BluetoothManager:
                 self._last_adapter_warning = now
         return self._adapter_ready
 
+    def enabled(self) -> bool:
+        """User switch (setting ``bluetooth.enabled``, default on). Off = adapter powered down,
+        no polling side effects, no auto-reconnect."""
+        return self.db.get_setting("bluetooth.enabled", True) is not False
+
+    def set_power(self, on: bool) -> dict:
+        """Switch Bluetooth on/off (touchscreen / local UI). Persisted across reboots."""
+        if on:
+            self.db.set_setting("bluetooth.enabled", True)
+            with self._op_lock:
+                self.backend.ensure_powered()
+            self._adapter_ready = True
+            pref = self.preferred_address()
+            with self._lock:
+                if pref and pref not in self._connected:
+                    self._reconnect = _Reconnect(pref, BOOT_RETRY_DELAYS_S, 0,
+                                                 self.clock() + BOOT_RETRY_DELAYS_S[0], "bluetooth on")
+            return self.adapter()
+        self.db.set_setting("bluetooth.enabled", False)
+        with self._lock:
+            self._reconnect = None
+            was_connected = list(self._connected)
+            self._expected.update(was_connected)
+        with self._op_lock:
+            self.backend.power_off()
+        self._adapter_ready = False
+        for addr in was_connected:
+            self._mark_disconnected(addr, expected=True)
+        return self.adapter()
+
     def tick(self) -> None:
         """One monitor iteration (public so tests can drive it with a fake clock)."""
+        if not self.enabled():
+            return
         if not self._adapter_ready and not self._ensure_adapter():
             self._maybe_reconnect()   # still advances the retry schedule
             return
@@ -357,7 +389,8 @@ class BluetoothManager:
             scanning = self._scanning
         return {"powered": bool(a.get("powered")),
                 "discovering": bool(a.get("discovering")) or scanning,
-                "address": a.get("address")}
+                "address": a.get("address"),
+                "enabled": self.enabled()}
 
     def diagnostics(self) -> dict:
         """Extra detail for ``/api/diagnostics`` (not part of the device contract)."""
@@ -386,6 +419,7 @@ class BluetoothManager:
             "connected": bool(dev.get("connected")) if live else False,
             "rssi": dev.get("rssi") if live else None,
             "icon": dev.get("icon") if live else None,
+            "battery": dev.get("battery") if live else None,
             "preferred": addr == pref,
         }
 
