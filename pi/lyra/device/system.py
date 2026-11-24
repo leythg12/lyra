@@ -123,7 +123,8 @@ def cpu_temp_c(sys_root: Path = SYS) -> float | None:
 
 def system_metrics(proc_root: str | os.PathLike[str] = PROC,
                    sys_root: str | os.PathLike[str] = SYS) -> dict:
-    """``{cpu_temp_c, mem_used_bytes, mem_total_bytes, uptime_s, load_1m}`` (cloud contract)."""
+    """``{cpu_temp_c, mem_used_bytes, mem_total_bytes, uptime_s, load_1m, throttled}`` (cloud
+    contract; ``throttled`` is an additive optional field, ``None`` when unknown)."""
     proc, sysr = Path(proc_root), Path(sys_root)
     used, total, _ = _memory(proc)
     return {
@@ -132,7 +133,49 @@ def system_metrics(proc_root: str | os.PathLike[str] = PROC,
         "mem_total_bytes": total,
         "uptime_s": round(_uptime(proc), 2),
         "load_1m": _load_1m(proc),
+        "throttled": throttled_now(sysr),
     }
+
+
+# Bits 0-3 of the firmware mask describe the *current* state (under-voltage, frequency capped,
+# throttled, soft temperature limit); bits 16-19 are "has occurred since boot".
+THROTTLED_NOW_MASK = 0xF
+_VCGENCMD_CACHE: dict[str, tuple[float, int | None]] = {}
+VCGENCMD_TTL_S = 60.0
+
+
+def _vcgencmd_throttled(clock: Callable[[], float] = time.monotonic) -> int | None:
+    """Fallback for kernels without the sysfs node: ``vcgencmd get_throttled``, at most once a
+    minute (it forks a process; only used when the binary exists)."""
+    now = clock()
+    hit = _VCGENCMD_CACHE.get("v")
+    if hit and now - hit[0] < VCGENCMD_TTL_S:
+        return hit[1]
+    value: int | None = None
+    exe = shutil.which("vcgencmd")
+    if exe:
+        import subprocess
+        try:
+            out = subprocess.run([exe, "get_throttled"], capture_output=True, text=True, timeout=2,
+                                 check=False)
+            if out.returncode == 0:
+                value = parse_vcgencmd_throttled(out.stdout)
+        except (OSError, subprocess.SubprocessError):
+            value = None
+    _VCGENCMD_CACHE["v"] = (now, value)
+    return value
+
+
+def throttled_now(sys_root: str | os.PathLike[str] = SYS,
+                  vcgencmd: Callable[[], int | None] | None = None) -> bool | None:
+    """True while the Pi is under-voltage, frequency-capped or throttled right now; None if the
+    platform does not expose it (non-Pi hosts). Prefers the sysfs node (no subprocess)."""
+    value = read_throttled(sys_root)
+    if value is None:
+        value = (vcgencmd or _vcgencmd_throttled)()
+    if value is None:
+        return None
+    return bool(value & THROTTLED_NOW_MASK)
 
 
 def decode_throttled(value: int) -> list[str]:

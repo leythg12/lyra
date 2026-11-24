@@ -49,7 +49,8 @@ class FixtureTree(unittest.TestCase):
 class SystemMetricsTest(FixtureTree):
     def test_contract_keys_exactly(self) -> None:
         m = system.system_metrics(self.proc, self.sys)
-        self.assertEqual(set(m), {"cpu_temp_c", "mem_used_bytes", "mem_total_bytes", "uptime_s", "load_1m"})
+        self.assertEqual(set(m), {"cpu_temp_c", "mem_used_bytes", "mem_total_bytes", "uptime_s", "load_1m",
+                                  "throttled"})
 
     def test_values(self) -> None:
         m = system.system_metrics(self.proc, self.sys)
@@ -79,7 +80,7 @@ class SystemMetricsTest(FixtureTree):
 
     def test_real_host_does_not_raise(self) -> None:
         m = system.system_metrics()
-        self.assertEqual(len(m), 5)
+        self.assertEqual(len(m), 6)
 
 
 class DetailsTest(FixtureTree):
@@ -97,6 +98,20 @@ class DetailsTest(FixtureTree):
         self.assertEqual(system.parse_vcgencmd_throttled("throttled=0x50000"), 0x50000)
         self.assertIsNone(system.parse_vcgencmd_throttled("error"))
         self.assertEqual(system.decode_throttled(0), [])
+
+    def test_throttled_now_from_sysfs(self) -> None:
+        # fixture mask 0x50005: under-voltage + throttled right now
+        self.assertIs(system.throttled_now(self.sys), True)
+        self.assertIs(system.system_metrics(self.proc, self.sys)["throttled"], True)
+        write(self.sys / system.THROTTLED_SYSFS, "50000\n")  # only "occurred since boot" bits
+        self.assertIs(system.throttled_now(self.sys), False)
+
+    def test_throttled_now_vcgencmd_fallback_and_unknown(self) -> None:
+        empty = Path(self._tmp.name) / "nosys"
+        empty.mkdir()
+        self.assertIs(system.throttled_now(empty, vcgencmd=lambda: 0x4), True)
+        self.assertIs(system.throttled_now(empty, vcgencmd=lambda: 0x0), False)
+        self.assertIsNone(system.throttled_now(empty, vcgencmd=lambda: None))
 
 
 class StorageMetricsTest(unittest.TestCase):

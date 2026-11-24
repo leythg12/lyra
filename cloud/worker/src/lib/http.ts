@@ -34,6 +34,9 @@ export const SECURITY_HEADERS: Record<string, string> = {
   "Referrer-Policy": "no-referrer",
   "Cross-Origin-Resource-Policy": "same-origin",
   "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+  // API responses are data, never documents: even if one is opened directly it cannot run script
+  // or be framed (defence in depth against stored-XSS via user-supplied content).
+  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
 };
 
 export function errorResponse(err: ApiError): Response {
@@ -80,6 +83,12 @@ export async function readJson<T = Record<string, unknown>>(c: Context, maxBytes
   return parsed as T;
 }
 
+/**
+ * Client IP for rate limiting and `last_ip`. Only `CF-Connecting-IP` is trusted: Cloudflare sets
+ * (and overwrites) it on every request that reaches the Worker. Client-controlled headers such as
+ * X-Forwarded-For / X-Real-IP are never consulted (they would allow rate-limit bypass).
+ */
 export function clientIp(req: Request): string {
-  return req.headers.get("cf-connecting-ip") || req.headers.get("x-real-ip") || "unknown";
+  const ip = req.headers.get("cf-connecting-ip")?.trim();
+  return ip && ip.length <= 64 ? ip : "unknown";
 }

@@ -11,7 +11,9 @@ import { playlists } from "./routes/playlists";
 import { tracks } from "./routes/tracks";
 import { uploadData, uploads } from "./routes/uploads";
 
-export const API_PREFIX = "/api/v1";
+// NOTE: the entry module must only export handlers: workerd treats every named export as an
+// entrypoint and refuses to start ("Incorrect type for map entry") on plain values.
+const API_PREFIX = "/api/v1";
 const PART_DATA_RE = /^\/api\/v1\/uploads\/[^/]+\/parts\/\d+\/data$/;
 
 const app = new Hono<AppEnv>();
@@ -65,7 +67,7 @@ app.onError((err) => {
   return errorResponse(new ApiError("internal", "Internal server error"));
 });
 
-export { app };
+
 
 export default {
   fetch: app.fetch,

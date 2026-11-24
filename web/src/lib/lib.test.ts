@@ -113,4 +113,11 @@ describe("misc helpers", () => {
     expect(safeNext("https://evil.com")).toBe("/");
     expect(safeNext(null)).toBe("/");
   });
+  it("SEC-10: rejects ?next values browsers would normalize off-site", () => {
+    expect(safeNext("/\t/evil.com")).toBe("/");
+    expect(safeNext("/\n/evil.com")).toBe("/");
+    expect(safeNext("/x\\..\\\\evil.com")).toBe("/");
+    expect(safeNext("javascript:alert(1)")).toBe("/");
+    expect(safeNext("/devices/claim?code=ABCD-1234")).toBe("/devices/claim?code=ABCD-1234");
+  });
 });

@@ -14,7 +14,7 @@ DEVICE_STATE_KEYS = {
     "playback": {"state", "track_id", "position_ms", "duration_ms", "volume", "shuffle", "repeat", "context"},
     "audio": {"output", "bluetooth"},
     "storage": {"total_bytes", "free_bytes", "music_bytes"},
-    "system": {"cpu_temp_c", "mem_used_bytes", "mem_total_bytes", "uptime_s", "load_1m"},
+    "system": {"cpu_temp_c", "mem_used_bytes", "mem_total_bytes", "uptime_s", "load_1m", "throttled"},
     "sync": {"last_sync_at", "last_result", "pending_downloads", "cursor", "errors"},
     "errors": None,
 }

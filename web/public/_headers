@@ -1,0 +1,13 @@
+# Security headers for the LYRA Web SPA served by Workers Static Assets (copied to web/dist by Vite).
+# /api/* responses get their own headers from the Worker (cloud/worker/src/lib/http.ts).
+# - 'wasm-unsafe-eval': hash-wasm (upload SHA-256) instantiates WebAssembly; no JS eval is allowed.
+# - style-src 'unsafe-inline': React/dnd-kit set inline styles; no inline <script> is allowed.
+# - connect-src *.r2.cloudflarestorage.com: presigned multipart upload PUTs go straight to R2.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self'; connect-src 'self' https://*.r2.cloudflarestorage.com; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin

@@ -17,7 +17,9 @@ strings (`2026-11-24T10:00:00.000Z`). Durations in milliseconds. Sizes in bytes.
   Device IDs are `LYRA-<UUID upper>`.
 * **Pagination**: `?limit=` (default 100, max 500) and opaque `?cursor=`; response has `next_cursor` (string|null).
 * **Rate limits** (per IP unless noted, fixed 1-minute windows stored in D1):
-  login/signup 10/min, device register 5/min, device API 240/min per device, user API 600/min per user.
+  login/signup 10/min, login 10/min per account (email, across IPs), device claim 10/min per user,
+  device register 5/min, device API 240/min per device, user API 600/min per user.
+  The client IP is taken from `CF-Connecting-IP` only.
   Exceeded ⇒ `429 rate_limited` with `Retry-After`.
 
 ## Objects
@@ -40,7 +42,8 @@ DeviceState {
                 "volume":0-100,"shuffle":bool,"repeat":"off|all|one","context":string|null /* "playlist:<id>"|"album:<name>"|"artist:<name>"|"library" */ },
   "audio":    { "output":"analog|bluetooth","bluetooth": {"address","name","connected":bool}|null },
   "storage":  { "total_bytes","free_bytes","music_bytes" },
-  "system":   { "cpu_temp_c":number|null,"mem_used_bytes","mem_total_bytes","uptime_s","load_1m":number },
+  "system":   { "cpu_temp_c":number|null,"mem_used_bytes","mem_total_bytes","uptime_s","load_1m":number,
+                "throttled"?:bool|null /* optional, additive: Pi firmware reports under-voltage/freq cap/throttling right now */ },
   "sync":     { "last_sync_at":string|null,"last_result":"ok|partial|failed|never","pending_downloads":int,
                 "cursor":int,"errors":string[] },
   "errors":   string[]                     // recent device-level errors (max 10, each ≤ 300 chars)
@@ -68,7 +71,7 @@ CommandType: "play" {} | "pause" {} | "toggle" {} | "stop" {} | "next" {} | "pre
 ## Library
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/library/stats` | `{track_count,total_bytes,playlist_count,device_count,online_device_count,formats:{mp3:n,...}}` |
+| GET | `/library/stats` | `{track_count,total_bytes,playlist_count,device_count,online_device_count,formats:{mp3:n,...},format_bytes:{mp3:bytes,...}}`. `formats` = track count per format, `format_bytes` = sum of `size_bytes` per format (CR-WEB-1). |
 | GET | `/library/artists` | `{items:[{artist,track_count,album_count}]}` (uses `album_artist` fallback `artist`) |
 | GET | `/library/albums` | `?artist=` → `{items:[{album,artist,track_count,duration_ms,artwork_url,year}]}` |
 | GET | `/library/duplicates` | `{groups:[{reason:"same_hash"|"same_metadata",tracks:Track[]}]}` same_metadata = same lower(title)+lower(artist) and |Δduration| ≤ 2000 ms |
@@ -108,7 +111,7 @@ Pending uploads expire after 7 days (cleanup on cron trigger).
 | POST | `/playlists/:id/tracks` | `{track_ids:string[],position?:int}` insert (default append) → `{playlist}` |
 | DELETE | `/playlists/:id` | `204` |
 | POST | `/playlists/:id/duplicate` | `{name?}` → `201 {playlist}` ("<name> (copy)") |
-| PUT/DELETE | `/playlists/:id/artwork` | like track artwork |
+| PUT/DELETE | `/playlists/:id/artwork` | like track artwork (raw body, `image/jpeg|png|webp`, ≤ 5 MiB, magic-byte checked) → `{playlist}` (CR-WEB-2) |
 | GET | `/playlists/:id/artwork` | image |
 | POST | `/playlists/from` | `{source:"album"|"artist",album?,artist?,name?}` → `201 {playlist}` ordered by disc, track number, title |
 | POST | `/playlists/:id/refresh` | smart playlists: re-materialize `track_ids` from rules → `{playlist}` |

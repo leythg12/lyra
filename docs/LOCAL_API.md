@@ -7,13 +7,19 @@ Works with **no internet**. Serves the local web UI at `/` (static files from `p
 * **CSRF / drive-by protection**: every non-GET request must carry header `X-Lyra-Local: 1`
   (a custom header forces a CORS preflight, which the server never approves). No CORS headers are ever sent.
 * LAN-only by design (no auth by default, like Sonos/AirPlay devices). Optional `local_api_pin`
-  in lyra.conf: when set, requests need `X-Lyra-Pin: <pin>` except `GET /api/status` and static files.
+  (`[lyra] local_api_pin` in lyra.conf or env `LYRA_LOCAL_API_PIN`, loaded into
+  `Config.local_api_pin`): when set, requests need `X-Lyra-Pin: <pin>` except `GET /api/status`,
+  static files and loopback clients; otherwise `401 unauthorized`. `/api/status` reports
+  `local_api:{pin_required}`. The local UI asks for the PIN on the first 401 and keeps it in
+  `localStorage` (`lyra.pin`); a rejected stored PIN is forgotten and asked for again.
+  After 5 wrong PINs a LAN client (IP) gets `429 rate_limited` (with `Retry-After`) for 60 s;
+  loopback is never asked for the PIN. Use 6+ digits (see SECURITY.md).
 * `/api/internal/*` only accepted from `127.0.0.1`/`::1`.
 
 ## Status & device
 | Method | Path | Response |
 |---|---|---|
-| GET | `/api/status` | `{device:{id,short_id,name,version,claimed:bool,claim_code,claim_url,cloud_online:bool,last_sync_at},player:PlayerState,audio:AudioState,storage:{total_bytes,free_bytes,music_bytes},system:{cpu_temp_c,mem_used_bytes,mem_total_bytes,uptime_s,load_1m}}` |
+| GET | `/api/status` | `{device:{id,short_id,name,version,claimed:bool,claim_code,claim_url,cloud_online:bool,last_sync_at},player:PlayerState,audio:AudioState,storage:{total_bytes,free_bytes,music_bytes},system:{cpu_temp_c,mem_used_bytes,mem_total_bytes,uptime_s,load_1m,throttled}}` — `throttled`: bool, or null when the platform does not expose it (Pi firmware bits 0–3: under-voltage, frequency capped, throttled, soft temperature limit *right now*; read from sysfs, `vcgencmd get_throttled` fallback at most once a minute). UIs warn when `cpu_temp_c ≥ 75`. |
 | GET | `/api/device/qr.svg` | SVG QR code of `claim_url` (pure-python QR encoder) |
 | GET | `/api/diagnostics` | `{checks:[{name,ok,detail}]}` — mpd reachable, bluetooth adapter, bluealsa, disk, db integrity, network, cloud reachability (cached state from lyra-sync) |
 
@@ -35,7 +41,7 @@ Track (local) = cloud Track fields + `{source,available,missing,corrupt,cloud_de
 | GET | `/api/history?limit=` | `{items:[{track,played_at,duration_played_ms}]}` |
 | POST/DELETE | `/api/favorites/<track_id>` | toggle favorite |
 | GET | `/api/favorites` | `{items:Track[]}` |
-| POST | `/api/library/rescan` | rescan `music/local/` → `{added,removed}` |
+| POST | `/api/library/rescan` | rescan `music/local/` → `{added,removed}`. Embedded cover art (ID3v2 APIC/PIC, FLAC PICTURE; MP4 `covr` and Ogg pictures when mutagen is installed) is extracted to content-addressed `artwork/<sha256>.<ext>` (JPEG/PNG/WebP ≤ 5 MiB) and served by `/api/artwork/<track_id>`. |
 
 ## Player
 | Method | Path | Body |

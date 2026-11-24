@@ -101,3 +101,7 @@ dnd-kit only on playlist detail. The initial JS is about 76 KB gzipped (see the 
   heartbeat < 45 s). The mini player extrapolates the position from `last_seen_at`.
 - The dashboard, device list and mini player refresh every 10 s, and device detail and command
   history every 5 s, but only while the tab is visible.
+- Settings → Storage shows bytes per format from `/library/stats.format_bytes` (falls back to
+  track-count shares on an older API). Device list and detail show a "Running hot" badge at
+  `cpu_temp_c ≥ 75` and "Throttled" when the device reports `system.throttled: true`
+  (`src/lib/misc.ts systemWarnings`).

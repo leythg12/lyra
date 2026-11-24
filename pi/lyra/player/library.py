@@ -20,6 +20,7 @@ from typing import Any, Iterable
 
 from ..config import Paths
 from ..db import Database, utc_now
+from . import artwork as _artwork
 
 log = logging.getLogger("lyra.player.library")
 
@@ -73,6 +74,11 @@ class Forbidden(LibraryError):
 
 def _bool(v: Any) -> bool:
     return bool(v)
+
+
+def _one_line(s: str) -> str:
+    """Collapse CR/LF and other line breaks so a (cloud-supplied) name cannot inject m3u8 lines."""
+    return re.sub(r"[\r\n\x0b\x0c\x85  ]+", " ", s)
 
 
 def _new_local_playlist_id() -> str:
@@ -156,6 +162,7 @@ class Library:
     def __init__(self, db: Database, paths: Paths):
         self.db = db
         self.paths = paths
+        self._art_tried: set[str] = set()  # local rel paths whose embedded artwork was looked at
 
     # ---- path safety ---------------------------------------------------------------------
     @staticmethod
@@ -483,7 +490,8 @@ class Library:
         root.mkdir(parents=True, exist_ok=True)
         root_r = root.resolve()
         existing = {r["rel_path"]: dict(r) for r in self.db.query(
-            "SELECT id, rel_path, size_bytes, sha256 FROM tracks WHERE source='local'")}
+            "SELECT id, rel_path, size_bytes, sha256, artwork_sha256, artwork_path FROM tracks "
+            "WHERE source='local'")}
         seen: set[str] = set()
         added = removed = updated = 0
         now = utc_now()
@@ -507,6 +515,14 @@ class Library:
                 seen.add(rel)
                 old = existing.get(rel)
                 if old and old["size_bytes"] == size and old["sha256"]:
+                    # unchanged file: backfill embedded artwork once per process (older scans
+                    # did not extract it, or the artwork file was removed)
+                    if (not old["artwork_sha256"] or self._art(old["artwork_path"]) is None)                             and rel not in self._art_tried:
+                        art_sha, art_rel = self._local_artwork(full, rel)
+                        if art_sha:
+                            self.db.execute("UPDATE tracks SET artwork_sha256=?, artwork_path=?, updated_at=? "
+                                            "WHERE id=? AND source='local'", (art_sha, art_rel, now, old["id"]))
+                            updated += 1
                     continue
                 try:
                     sha = sha256_file(full)
@@ -520,12 +536,14 @@ class Library:
                     "track_number": tags.get("track_number"), "disc_number": tags.get("disc_number"),
                     "year": tags.get("year"), "genre": tags.get("genre"), "duration_ms": tags.get("duration_ms"),
                 }
+                art_sha, art_rel = self._local_artwork(full, rel)
                 if old:
                     self.db.execute(
                         "UPDATE tracks SET sha256=?, size_bytes=?, format=?, title=?, artist=?, album=?, "
                         "album_artist=?, track_number=?, disc_number=?, year=?, genre=?, duration_ms=?, "
+                        "artwork_sha256=?, artwork_path=?, "
                         "available=1, missing=0, corrupt=0, updated_at=? WHERE id=?",
-                        (sha, size, AUDIO_EXTS[ext], *fields.values(), now, old["id"]))
+                        (sha, size, AUDIO_EXTS[ext], *fields.values(), art_sha, art_rel, now, old["id"]))
                     updated += 1
                     continue
                 tid = "loc_" + sha[:20]
@@ -535,15 +553,18 @@ class Library:
                     # one is gone, otherwise ignore the duplicate copy.
                     if not dup["available"]:
                         self.db.execute("UPDATE tracks SET rel_path=?, size_bytes=?, available=1, missing=0, "
-                                        "corrupt=0, updated_at=? WHERE id=?", (rel, size, now, tid))
+                                        "corrupt=0, artwork_sha256=COALESCE(?, artwork_sha256), "
+                                        "artwork_path=COALESCE(?, artwork_path), updated_at=? WHERE id=?",
+                                        (rel, size, art_sha, art_rel, now, tid))
                         existing.pop(dup["rel_path"], None)
                         updated += 1
                     continue
                 self.db.execute(
                     "INSERT INTO tracks(id,source,sha256,rel_path,size_bytes,format,title,artist,album,"
-                    "album_artist,track_number,disc_number,year,genre,duration_ms,available,missing,corrupt,"
-                    "added_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,0,?,?)",
-                    (tid, "local", sha, rel, size, AUDIO_EXTS[ext], *fields.values(), now, now))
+                    "album_artist,track_number,disc_number,year,genre,duration_ms,artwork_sha256,artwork_path,"
+                    "available,missing,corrupt,added_at,updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,0,?,?)",
+                    (tid, "local", sha, rel, size, AUDIO_EXTS[ext], *fields.values(), art_sha, art_rel, now, now))
                 added += 1
         for rel, old in existing.items():
             if rel not in seen and old["rel_path"] is not None:
@@ -559,6 +580,18 @@ class Library:
             log.info("local scan: added=%d updated=%d removed=%d", added, updated, removed)
             self.export_playlists()
         return {"added": added, "removed": removed, "updated": updated}
+
+    def _local_artwork(self, full: Path, rel: str) -> tuple[str | None, str | None]:
+        """Extract embedded cover art of a local file into ``artwork/<sha256>.<ext>``."""
+        self._art_tried.add(rel)
+        try:
+            data = _artwork.extract_artwork(full, use_mutagen=HAVE_MUTAGEN)
+            if not data:
+                return None, None
+            return _artwork.store_artwork(self.paths.artwork, data)
+        except (OSError, ValueError) as e:
+            log.warning("cannot store artwork of %s: %s", rel, e)
+            return None, None
 
     # ---- m3u8 export ---------------------------------------------------------------------
     @staticmethod
@@ -579,13 +612,13 @@ class Library:
                 "SELECT pt.track_id, t.rel_path, t.title, t.artist, t.duration_ms, t.available "
                 "FROM playlist_tracks pt LEFT JOIN tracks t ON t.id=pt.track_id "
                 "WHERE pt.playlist_id=? ORDER BY pt.position", (p["id"],))
-            lines = ["#EXTM3U", f"#PLAYLIST:{p['name']}".replace("\n", " ")]
+            lines = ["#EXTM3U", _one_line(f"#PLAYLIST:{p['name']}")]
             for r in rows:
                 if r["rel_path"] is None:
                     lines.append(f"# not downloaded: {r['track_id']}")
                     continue
                 secs = -1 if r["duration_ms"] is None else int(round(r["duration_ms"] / 1000))
-                label = f"{r['artist']} - {r['title']}".replace("\n", " ")
+                label = _one_line(f"{r['artist']} - {r['title']}")
                 lines.append(f"#EXTINF:{secs},{label}")
                 lines.append("../music/" + r["rel_path"])
             fname = f"{self._safe_filename(p['name'])}--{p['id']}.m3u8"

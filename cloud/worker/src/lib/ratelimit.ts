@@ -2,6 +2,8 @@ import { ApiError } from "./http";
 
 export const LIMITS = {
   auth: 10, // login/signup per IP per minute
+  login: 10, // login attempts per account (email) per minute, across all IPs
+  claim: 10, // device claim attempts per user per minute
   register: 5, // device register per IP per minute
   device: 240, // device API per device per minute
   user: 600, // user API per user per minute

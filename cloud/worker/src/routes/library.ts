@@ -15,10 +15,15 @@ library.get("/stats", async (c) => {
     db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size_bytes), 0) AS bytes FROM tracks WHERE user_id = ?1").bind(uid),
     db.prepare("SELECT COUNT(*) AS n FROM playlists WHERE user_id = ?1").bind(uid),
     db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN last_seen_at > ?2 THEN 1 ELSE 0 END), 0) AS online FROM devices WHERE user_id = ?1").bind(uid, onlineSince),
-    db.prepare("SELECT format, COUNT(*) AS n FROM tracks WHERE user_id = ?1 GROUP BY format").bind(uid),
+    db.prepare("SELECT format, COUNT(*) AS n, COALESCE(SUM(size_bytes), 0) AS bytes FROM tracks WHERE user_id = ?1 GROUP BY format").bind(uid),
   ]);
   const formats: LibraryStats["formats"] = {};
-  for (const r of f.results) formats[r.format as keyof LibraryStats["formats"]] = r.n as number;
+  const formatBytes: LibraryStats["format_bytes"] = {};
+  for (const r of f.results) {
+    const k = r.format as keyof LibraryStats["formats"];
+    formats[k] = r.n as number;
+    formatBytes[k] = r.bytes as number;
+  }
   const stats: LibraryStats = {
     track_count: t.results[0].n as number,
     total_bytes: t.results[0].bytes as number,
@@ -26,6 +31,7 @@ library.get("/stats", async (c) => {
     device_count: d.results[0].n as number,
     online_device_count: d.results[0].online as number,
     formats,
+    format_bytes: formatBytes,
   };
   return json(stats);
 });

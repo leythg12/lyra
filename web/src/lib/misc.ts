@@ -50,3 +50,15 @@ export function asImageMime(type: string): ImageMime | null {
 export function isMac(): boolean {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 }
+
+/** SoC temperature (°C) at which device views show a "running hot" warning (Pi 4 soft-throttles at 80 °C). */
+export const HOT_TEMP_C = 75;
+
+/** Health warnings derived from a device's reported `system` block (temperature, firmware throttling). */
+export function systemWarnings(system: { cpu_temp_c: number | null; throttled?: boolean | null } | null | undefined): ("hot" | "throttled")[] {
+  if (!system) return [];
+  const out: ("hot" | "throttled")[] = [];
+  if (system.cpu_temp_c != null && system.cpu_temp_c >= HOT_TEMP_C) out.push("hot");
+  if (system.throttled === true) out.push("throttled");
+  return out;
+}

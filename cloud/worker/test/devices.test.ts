@@ -70,6 +70,14 @@ describe("device registration and claim", () => {
     expect((await d.register()).status).toBe(429);
   });
 
+  it("heartbeat keeps additive system fields such as throttled", async () => {
+    const user = await signup("throttle@example.com", { name: "Tess" });
+    const d = await claimedDevice(user);
+    await d.heartbeat({ state: { ...SAMPLE_STATE, system: { ...SAMPLE_STATE.system, cpu_temp_c: 78.5, throttled: true } } });
+    const got = await user.json(`/api/v1/devices/${d.id}`);
+    expect(got.device.state.system).toMatchObject({ cpu_temp_c: 78.5, throttled: true });
+  });
+
   it("expired claim codes are rejected and renewed on heartbeat", async () => {
     const user = await signup("a@x.io");
     const d = new Device();

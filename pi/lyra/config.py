@@ -82,6 +82,8 @@ class Config:
     sync_interval_s: int = 300
     bluetooth_backend: str = "bluetoothctl"   # "bluetoothctl" | "fake"
     mpd_backend: str = "mpd"                  # "mpd" | "fake"
+    # Optional PIN for LAN requests to the local API (header X-Lyra-Pin); None/empty = no PIN.
+    local_api_pin: str | None = None
     extra: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -121,4 +123,5 @@ def load_config(config_file: str | os.PathLike[str] | None = None) -> Config:
         sync_interval_s=int(get("sync_interval_s", "300")),
         bluetooth_backend=get("bluetooth_backend", "bluetoothctl"),
         mpd_backend=get("mpd_backend", "mpd"),
+        local_api_pin=get("local_api_pin", "").strip() or None,
     )

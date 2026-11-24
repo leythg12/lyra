@@ -195,6 +195,7 @@ describe("tracks", () => {
     const stats = await a.json("/api/v1/library/stats");
     expect(stats).toMatchObject({ track_count: 3, playlist_count: 0, device_count: 0, online_device_count: 0, formats: { flac: 2, mp3: 1 } });
     expect(stats.total_bytes).toBe(3 * 4096);
+    expect(stats.format_bytes).toEqual({ flac: 2 * 4096, mp3: 4096 }); // CR-WEB-1
     const artists = await a.json("/api/v1/library/artists");
     expect(artists.items).toEqual([{ artist: "X", track_count: 3, album_count: 2 }]);
     const albums = await a.json("/api/v1/library/albums?artist=X");

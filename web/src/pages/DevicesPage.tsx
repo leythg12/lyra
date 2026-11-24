@@ -1,9 +1,10 @@
 import { Link } from "react-router-dom";
 import { useDevices } from "@/api/hooks";
 import { PageHeader } from "@/components/layout/AppShell";
-import { ButtonLink, Card, EmptyState, ErrorState, Icon, SkeletonRows } from "@/components/ui";
+import { Badge, ButtonLink, Card, EmptyState, ErrorState, Icon, SkeletonRows } from "@/components/ui";
 import { DeviceNowPlaying, DeviceTitle } from "@/components/music";
 import { formatBytes } from "@/lib/format";
+import { systemWarnings } from "@/lib/misc";
 
 export default function DevicesPage() {
   const { data, isLoading, error, refetch } = useDevices();
@@ -28,6 +29,8 @@ export default function DevicesPage() {
                 <div className="row gap-4 row--wrap t-xs t-muted">
                   {st && <span className="row gap-1"><Icon name="storage" size={14} />{formatBytes(st.free_bytes)} free</span>}
                   {d.state?.system.cpu_temp_c != null && <span className="row gap-1"><Icon name="thermometer" size={14} />{Math.round(d.state.system.cpu_temp_c)} °C</span>}
+                  {systemWarnings(d.state?.system).includes("hot") && <Badge tone="warning">Running hot</Badge>}
+                  {systemWarnings(d.state?.system).includes("throttled") && <Badge tone="danger">Throttled</Badge>}
                   <span className="row gap-1 t-mono">{d.short_id}</span>
                 </div>
                 <Link to={`/devices/${encodeURIComponent(d.id)}`} className="stretched-link" aria-label={`Open ${d.name}`} />

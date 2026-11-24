@@ -12,6 +12,7 @@ import {
 } from "@/components/ui";
 import { DeviceNowPlaying, deviceStatus } from "@/components/music";
 import { formatBytes, formatDateTime, formatRelative, formatUptime, plural } from "@/lib/format";
+import { HOT_TEMP_C, systemWarnings } from "@/lib/misc";
 
 const CMD_LABEL: Record<CommandType, string> = {
   play: "Play", pause: "Pause", toggle: "Play/Pause", stop: "Stop", next: "Next", previous: "Previous", set_volume: "Volume",
@@ -191,10 +192,17 @@ function SystemCard({ device }: { device: Device }) {
   if (!s) return <Card><CardHeader title="System" /><p className="t-small t-faint">No data yet — the device reports its state with every heartbeat.</p></Card>;
   const used = s.storage.total_bytes - s.storage.free_bytes;
   const temp = s.system.cpu_temp_c;
+  const warnings = systemWarnings(s.system);
   return (
     <Card aria-labelledby="sys-h">
       <CardHeader id="sys-h" title="System" subtitle={`Reported ${formatRelative(device.last_seen_at)}`} />
       <div className="stack gap-4">
+        {warnings.length > 0 && (
+          <div className="row gap-2 row--wrap" role="status">
+            {warnings.includes("hot") && <Badge tone="warning" title={`SoC temperature is at or above ${HOT_TEMP_C} °C. Improve airflow or add a heatsink; the Pi slows down at 80 °C.`}>Running hot</Badge>}
+            {warnings.includes("throttled") && <Badge tone="danger" title="The Pi firmware reports under-voltage or CPU throttling right now. Check the power supply (5 V / 3 A).">Throttled</Badge>}
+          </div>
+        )}
         <div className="stack gap-2">
           <div className="row row--between t-small"><span className="row gap-2"><Icon name="storage" size={16} />Storage</span><span className="t-muted t-tabular">{formatBytes(used)} / {formatBytes(s.storage.total_bytes)}</span></div>
           <ProgressBar value={used} max={s.storage.total_bytes || 1} tone={s.storage.free_bytes / (s.storage.total_bytes || 1) < 0.1 ? "danger" : "accent"} label="Storage used" />
@@ -205,7 +213,7 @@ function SystemCard({ device }: { device: Device }) {
           <ProgressBar value={s.system.mem_used_bytes} max={s.system.mem_total_bytes || 1} tone="neutral" label="Memory used" />
         </div>
         <dl className="kv">
-          <dt>Temperature</dt><dd className={temp != null && temp >= 75 ? "t-warning" : undefined}>{temp != null ? `${temp.toFixed(1)} °C` : "—"}</dd>
+          <dt>Temperature</dt><dd className={temp != null && temp >= HOT_TEMP_C ? "t-warning" : undefined}>{temp != null ? `${temp.toFixed(1)} °C` : "—"}</dd>
           <dt>Load (1 min)</dt><dd className="t-tabular">{s.system.load_1m.toFixed(2)}</dd>
           <dt>Uptime</dt><dd>{formatUptime(s.system.uptime_s)}</dd>
           <dt>Output</dt><dd>{s.audio.output === "bluetooth" ? `Bluetooth${s.audio.bluetooth ? ` · ${s.audio.bluetooth.name}` : ""}` : "Analog (3.5 mm)"}</dd>

@@ -77,7 +77,11 @@ export interface DeviceState {
   };
   audio: { output: AudioOutput; bluetooth: { address: string; name: string; connected: boolean } | null };
   storage: { total_bytes: number; free_bytes: number; music_bytes: number };
-  system: { cpu_temp_c: number | null; mem_used_bytes: number; mem_total_bytes: number; uptime_s: number; load_1m: number };
+  system: {
+    cpu_temp_c: number | null; mem_used_bytes: number; mem_total_bytes: number; uptime_s: number; load_1m: number;
+    /** Pi firmware reports active under-voltage / frequency cap / throttling right now; null if unknown (additive, optional). */
+    throttled?: boolean | null;
+  };
   sync: {
     last_sync_at: ISODate | null;
     last_result: "ok" | "partial" | "failed" | "never";
@@ -167,6 +171,8 @@ export interface UserResponse { user: User }
 export interface LibraryStats {
   track_count: number; total_bytes: number; playlist_count: number;
   device_count: number; online_device_count: number; formats: Partial<Record<AudioFormat, number>>;
+  /** Total size_bytes per format (CR-WEB-1, additive). */
+  format_bytes: Partial<Record<AudioFormat, number>>;
 }
 export interface ArtistSummary { artist: string; track_count: number; album_count: number }
 export interface AlbumSummary { album: string; artist: string; track_count: number; duration_ms: number; artwork_url: string | null; year: number | null }

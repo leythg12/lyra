@@ -62,7 +62,9 @@ automatically, and shows a new claim code.
 
 **Rate limits.** One atomic `INSERT … ON CONFLICT DO UPDATE … RETURNING count` per request into
 `rate_limits(key, minute)`. Limits:
-- auth: 10/min per IP;
+- auth: 10/min per IP (IP = `CF-Connecting-IP` only; client-set forwarding headers are ignored);
+- login: 10/min per account (hashed email key), so many-IP guessing is capped too;
+- claim: 10/min per user (`POST /devices/claim`);
 - register: 5/min per IP;
 - device API: 240/min per device;
 - user API: 600/min per user.

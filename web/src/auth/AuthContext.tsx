@@ -130,5 +130,14 @@ export function RedirectIfAuthed({ children }: { children: ReactNode }) {
 /** Only allow same-site relative redirects (no open redirect via ?next=//evil). */
 export function safeNext(next: string | null): string {
   if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/";
+  // Browsers strip tab/CR/LF from URLs ("/\t/evil" -> "//evil") and treat "\" like "/":
+  // reject control characters and backslashes anywhere, and verify the result stays same-origin.
+  if (/[\u0000-\u001f\u007f\\]/.test(next)) return "/";
+  try {
+    const base = "https://lyra.invalid";
+    if (new URL(next, base).origin !== base) return "/";
+  } catch {
+    return "/";
+  }
   return next;
 }

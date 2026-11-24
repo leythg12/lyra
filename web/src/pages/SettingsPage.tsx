@@ -48,7 +48,11 @@ export default function SettingsPage() {
   };
 
   const s = stats.data;
-  const formats = s ? (Object.entries(s.formats) as [AudioFormat, number][]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]) : [];
+  // CR-WEB-1: real bytes per format when the API reports them; older APIs only give track counts.
+  const byBytes = !!s?.format_bytes && Object.keys(s.format_bytes).length > 0;
+  const formats = s ? (Object.entries(s.formats) as [AudioFormat, number][]).filter(([, n]) => n > 0)
+    .map(([f, n]) => ({ f, n, bytes: s.format_bytes?.[f] ?? 0 }))
+    .sort((a, b) => (byBytes ? b.bytes - a.bytes : b.n - a.n)) : [];
 
   return (
     <div className="page-enter">
@@ -93,12 +97,16 @@ export default function SettingsPage() {
               <p className="t-small t-faint">No music uploaded yet.</p>
             ) : (
               <ul className="format-usage">
-                {formats.map(([f, n]) => (
-                  <li key={f}>
-                    <div className="row row--between t-small"><span>{FORMAT_LABEL[f] ?? f}</span><span className="t-muted t-tabular">{plural(n, "track")} · {Math.round((n / (s!.track_count || 1)) * 100)}%</span></div>
-                    <ProgressBar value={n} max={s!.track_count || 1} size="sm" tone={f === "flac" || f === "wav" ? "accent" : "neutral"} label={`${FORMAT_LABEL[f]} share`} />
-                  </li>
-                ))}
+                {formats.map(({ f, n, bytes }) => {
+                  const value = byBytes ? bytes : n;
+                  const max = (byBytes ? s!.total_bytes : s!.track_count) || 1;
+                  return (
+                    <li key={f}>
+                      <div className="row row--between t-small"><span>{FORMAT_LABEL[f] ?? f}</span><span className="t-muted t-tabular">{byBytes ? `${formatBytes(bytes)} · ` : ""}{plural(n, "track")} · {Math.round((value / max) * 100)}%</span></div>
+                      <ProgressBar value={value} max={max} size="sm" tone={f === "flac" || f === "wav" ? "accent" : "neutral"} label={`${FORMAT_LABEL[f]} share`} />
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </Card>

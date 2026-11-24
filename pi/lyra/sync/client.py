@@ -13,8 +13,10 @@
 from __future__ import annotations
 
 import http.client
+import ipaddress
 import json
 import logging
+import os
 import re
 import ssl
 import urllib.parse
@@ -131,6 +133,22 @@ class DownloadResult:
     headers: dict[str, str] = field(default_factory=dict)
 
 
+INSECURE_ENV = "LYRA_ALLOW_INSECURE_HTTP"
+
+
+def insecure_http_allowed(host: str) -> bool:
+    """Plain HTTP is only for a local/dev cloud: loopback hosts, or an explicit env opt-in."""
+    if os.environ.get(INSECURE_ENV) == "1":
+        return True
+    h = host.strip("[]").lower()
+    if h == "localhost" or h.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        return False
+
+
 _CONTENT_RANGE_RE = re.compile(r"^bytes\s+(\d+)-(\d+)/(\d+|\*)$")
 
 
@@ -141,6 +159,10 @@ class CloudClient:
         u = urllib.parse.urlsplit(api_base)
         if u.scheme not in ("http", "https") or not u.hostname:
             raise ValueError(f"invalid api base url: {api_base!r}")
+        if u.scheme == "http" and not insecure_http_allowed(u.hostname):
+            # The device bearer token must never travel in clear text over a real network.
+            raise ValueError(f"refusing plain http:// cloud URL for non-loopback host {u.hostname!r} "
+                             f"(use https://, or set {INSECURE_ENV}=1 for a development cloud)")
         self.scheme = u.scheme
         self.host = u.hostname
         self.port = u.port

@@ -183,3 +183,31 @@ match the track endpoints.
 The web hides drag-reorder, add tracks and remove track for playlists with `smart_rules`, and
 the add-to-playlist picker leaves smart playlists out. To convert a smart playlist to a regular
 one, the user switches its type to "Regular" in the edit dialog, which sends `PATCH smart_rules: null`.
+
+## Product (Agent 9) resolutions
+
+### CR-WEB-1: done
+`GET /library/stats` also returns `format_bytes: Partial<Record<AudioFormat, number>>` (sum of
+`size_bytes` per format, same keys as `formats`). `LibraryStats.format_bytes` added to
+`shared/api-types`. Settings → Storage shows bytes per format and each format's share of
+`total_bytes`; it falls back to track-count shares when the field is missing (older Worker).
+Tests: `cloud/worker/test/tracks.test.ts`, `web/src/pages/pages.test.tsx` ("Settings storage").
+
+### CR-WEB-2: done (documentation only)
+The Worker already answered `PUT/DELETE /playlists/:id/artwork` with `{playlist: Playlist}`
+(covered by `cloud/worker/test/playlists.test.ts`). API.md now says so.
+
+### CR-PL-2: done
+`Config.local_api_pin: str | None` (`[lyra] local_api_pin` or env `LYRA_LOCAL_API_PIN`; empty =
+None). `lyra.api.server.load_pin()` uses it first and keeps the old fallbacks
+(`config.extra["local_api_pin"]`, env, re-reading lyra.conf) for configs built without the field.
+The local UI prompts for the PIN on 401 (one prompt at a time, at most 3 retries per request),
+stores it in `localStorage`, and forgets a stored PIN that the server rejects.
+
+### PR-1: `DeviceState.system.throttled` (additive, optional)
+`throttled: bool | null` = Pi firmware reports under-voltage, frequency capping, throttling or
+the soft temperature limit *right now* (mask bits 0–3). Source: sysfs `get_throttled` (no
+subprocess), else `vcgencmd get_throttled` cached for 60 s, else null. Sent by lyra-sync in every
+heartbeat and by lyra-core in `/api/status`. The Worker stores `state_json` as-is (test
+`devices.test.ts` "heartbeat keeps additive system fields"). Web device pages and the local UI
+show "Running hot" at `cpu_temp_c ≥ 75` and "Throttled" when `throttled === true`.

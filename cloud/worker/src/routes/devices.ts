@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { newId, normalizeClaimCode } from "../lib/crypto";
 import { ApiError, json, noContent, readJson } from "../lib/http";
+import { LIMITS, rateLimit } from "../lib/ratelimit";
 import type { CommandRow, DeviceRow, SyncReportRow } from "../lib/rows";
 import { commandOut, deviceOut, isOnline, syncReportOut } from "../lib/serialize";
 import { isoAgo, nowIso } from "../lib/time";
@@ -26,6 +27,9 @@ devices.get("/", async (c) => {
 
 devices.post("/claim", async (c) => {
   const user = c.get("user");
+  // Dedicated, tight limit for claim attempts (claim codes are 40-bit and expire after 30 min;
+  // this makes online guessing hopeless even for a signed-in attacker).
+  await rateLimit(c.env.DB, `claim:${user.id}`, LIMITS.claim);
   const body = await readJson(c);
   const code = normalizeClaimCode(reqString(body.claim_code, "claim_code", { min: 1, max: 32 }));
   const name = body.name === undefined || body.name === null ? undefined : reqString(body.name, "name", { min: 1, max: 64 });

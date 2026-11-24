@@ -18,14 +18,32 @@
     return n;
   }
 
-  async function api(method, path, body) {
+  // PIN (local_api_pin): asked for once when the API answers 401, remembered in localStorage.
+  // Only one prompt is shown at a time (polling and clicks may hit 401 together); a rejected
+  // stored PIN is forgotten; after 3 wrong entries we stop asking until the next action.
+  let pinAsk = null;
+  function askPin(wrong) {
+    if (!pinAsk) {
+      pinAsk = Promise.resolve().then(() => {
+        const p = window.prompt(wrong ? "Wrong PIN. Enter the PIN of this LYRA:" : "This LYRA is protected with a PIN. Enter PIN:");
+        const v = p ? p.trim() : "";
+        if (v) { pin = v; try { localStorage.setItem("lyra.pin", pin); } catch (e) { /* storage blocked */ } }
+        return !!v;
+      }).finally(() => { pinAsk = null; });
+    }
+    return pinAsk;
+  }
+
+  async function api(method, path, body, tries) {
+    tries = tries || 0;
     const h = { "Accept": "application/json" };
     if (method !== "GET") { h["X-Lyra-Local"] = "1"; h["Content-Type"] = "application/json"; }
-    if (pin) h["X-Lyra-Pin"] = pin;
+    const sent = pin;
+    if (sent) h["X-Lyra-Pin"] = sent;
     const r = await fetch(path, { method, headers: h, body: method === "GET" ? undefined : JSON.stringify(body || {}), cache: "no-store" });
-    if (r.status === 401) {
-      const p = window.prompt("This LYRA is protected with a PIN. Enter PIN:");
-      if (p) { pin = p.trim(); try { localStorage.setItem("lyra.pin", pin); } catch (e) {} return api(method, path, body); }
+    if (r.status === 401 && tries < 3) {
+      if (sent && pin === sent) { pin = null; try { localStorage.removeItem("lyra.pin"); } catch (e) { /* storage blocked */ } }
+      if (pin || await askPin(!!sent)) return api(method, path, body, tries + 1);
     }
     if (r.status === 204) return null;
     const data = await r.json().catch(() => null);
@@ -289,6 +307,7 @@
   $("bt-scan").onclick = act(async () => { await api("POST", "/api/bluetooth/scan", { seconds: 15 }); toast("Scanning for 15 s…"); setTimeout(loadBt, 1200); });
 
   // ---- device ----------------------------------------------------------------------------
+  const HOT_TEMP_C = 75;
   let lastClaim = null;
   function renderDevice() {
     if (!status) return;
@@ -311,7 +330,11 @@
     row("Name", d.name); row("Version", d.version);
     row("Cloud", d.cloud_online ? "online" : "offline"); row("Last sync", d.last_sync_at ? new Date(d.last_sync_at).toLocaleString() : "never");
     row("Storage", mb(s.free_bytes) + " free of " + mb(s.total_bytes)); row("Music", mb(s.music_bytes));
-    row("Temperature", y.cpu_temp_c != null ? y.cpu_temp_c.toFixed(1) + " °C" : "–");
+    // Pi 4 soft-throttles at 80 °C: warn from 75 °C; "throttled" = firmware reports it right now.
+    const temp = el("dd", { text: y.cpu_temp_c != null ? y.cpu_temp_c.toFixed(1) + " °C" : "–" });
+    if (y.cpu_temp_c != null && y.cpu_temp_c >= HOT_TEMP_C) temp.append(" ", el("span", { class: "badge warn", text: "Running hot", title: "Improve airflow or add a heatsink." }));
+    if (y.throttled === true) temp.append(" ", el("span", { class: "badge bad", text: "Throttled", title: "Under-voltage or CPU throttling: check the power supply (5 V / 3 A)." }));
+    stats.append(el("dt", { text: "Temperature" }), temp);
     row("Memory", y.mem_total_bytes ? mb(y.mem_used_bytes) + " / " + mb(y.mem_total_bytes) : "–");
     row("Uptime", y.uptime_s != null ? Math.floor(y.uptime_s / 3600) + " h " + Math.floor(y.uptime_s % 3600 / 60) + " min" : "–");
   }

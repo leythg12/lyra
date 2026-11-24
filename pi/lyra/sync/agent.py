@@ -371,6 +371,8 @@ class SyncAgent:
             "mem_total_bytes": max(0, _int(m.get("mem_total_bytes"), 0)),
             "uptime_s": max(0, _int(m.get("uptime_s"), 0)),
             "load_1m": float(load) if isinstance(load, (int, float)) and not isinstance(load, bool) else 0.0,
+            # additive (optional in DeviceState): firmware throttling right now, None if unknown
+            "throttled": m.get("throttled") if isinstance(m.get("throttled"), bool) else None,
         }
 
     def _sync_status(self) -> dict:

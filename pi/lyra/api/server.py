@@ -65,6 +65,11 @@ except Exception:  # pragma: no cover
         code = "conflict"
 
 MAX_BODY = 64 * 1024
+# PIN brute-force throttle (per client IP): after PIN_MAX_FAILURES wrong PINs the client is locked
+# out for PIN_LOCKOUT_S seconds. A 4-digit PIN would otherwise fall in seconds over the LAN.
+PIN_MAX_FAILURES = 5
+PIN_LOCKOUT_S = 60.0
+PIN_TRACKED_CLIENTS = 1024
 STATIC_DIR = Path(__file__).with_name("static")
 STATIC_MIME = {
     ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -182,10 +187,11 @@ def is_loopback(ip: str) -> bool:
 
 
 def load_pin(config: Config | None) -> str | None:
-    """``local_api_pin`` from config.extra, env ``LYRA_LOCAL_API_PIN`` or ``[lyra]`` in lyra.conf."""
+    """``Config.local_api_pin`` (lyra.conf / ``LYRA_LOCAL_API_PIN``, CR-PL-2). Backward compatible
+    fallbacks for configs built without it: ``config.extra``, the env var, then ``[lyra]`` in lyra.conf."""
     pin = None
     if config is not None:
-        pin = (config.extra or {}).get("local_api_pin")
+        pin = getattr(config, "local_api_pin", None) or (config.extra or {}).get("local_api_pin")
     if not pin:
         pin = os.environ.get("LYRA_LOCAL_API_PIN")
     if not pin:
@@ -243,6 +249,9 @@ class LocalApi:
         self.mpd = mpd if mpd is not None else engine.mpd
         self.static_dir = (static_dir or STATIC_DIR).resolve()
         self.pin = pin
+        self._pin_failures: dict[str, tuple[int, float]] = {}  # ip -> (failures, locked_until)
+        self._pin_lock = threading.Lock()
+        self._clock: Callable[[], float] = time.monotonic
         self.hostname = (hostname or socket.gethostname() or "lyra").lower()
         self.cache = _TTLCache()
         self.started_at = time.monotonic()
@@ -350,9 +359,17 @@ class LocalApi:
                 raise ApiError(405, "bad_request", "method not allowed")
             return self.static(path)
         if self.pin and not loop and not (method in ("GET", "HEAD") and path == "/api/status"):
+            locked = self._pin_locked_for(client_ip)
+            if locked > 0:
+                resp = error_response(429, "rate_limited", "too many wrong PINs, try again later")
+                resp.headers["Retry-After"] = str(int(locked) + 1)
+                return resp
             given = headers.get("X-Lyra-Pin") or ""
             if not hmac.compare_digest(given.encode("utf-8"), self.pin.encode("utf-8")):
+                if given:  # a missing PIN (first page load) is not a guess
+                    self._pin_failed(client_ip)
                 raise ApiError(401, "unauthorized", "PIN required (X-Lyra-Pin)")
+            self._pin_ok(client_ip)
         match_method = "GET" if method == "HEAD" else method
         path_matched = False
         for m, rx, fn in self._routes:
@@ -374,6 +391,31 @@ class LocalApi:
         if path_matched:
             raise ApiError(405, "bad_request", "method not allowed")
         raise ApiError(404, "not_found", "no such endpoint")
+
+    # ---- PIN throttle --------------------------------------------------------------------
+    def _pin_locked_for(self, ip: str) -> float:
+        with self._pin_lock:
+            rec = self._pin_failures.get(ip)
+            return max(0.0, rec[1] - self._clock()) if rec else 0.0
+
+    def _pin_failed(self, ip: str) -> None:
+        with self._pin_lock:
+            n, _ = self._pin_failures.get(ip, (0, 0.0))
+            n += 1
+            until = self._clock() + PIN_LOCKOUT_S if n >= PIN_MAX_FAILURES else 0.0
+            self._pin_failures[ip] = (0 if until else n, until)
+            if len(self._pin_failures) > PIN_TRACKED_CLIENTS:  # bounded memory
+                oldest = min(self._pin_failures, key=lambda k: self._pin_failures[k][1])
+                self._pin_failures.pop(oldest, None)
+        if until:
+            log.warning("local API: %d wrong PINs from %s, locked for %ds", n, ip, PIN_LOCKOUT_S)
+
+    def _pin_ok(self, ip: str) -> None:
+        if ip in self._pin_failures:
+            with self._pin_lock:
+                rec = self._pin_failures.get(ip)
+                if rec and rec[1] <= self._clock():
+                    self._pin_failures.pop(ip, None)
 
     # ---- static files --------------------------------------------------------------------
     def static(self, path: str) -> Response:

@@ -3,6 +3,7 @@ import type { AppEnv } from "../env";
 import { authRateLimit, clearSessionCookie, createSession, readCookie, requireUser, SESSION_COOKIE } from "../lib/auth";
 import { DUMMY_PASSWORD_HASH, hashPassword, newId, sha256Hex, verifyPassword } from "../lib/crypto";
 import { ApiError, json, noContent, readJson } from "../lib/http";
+import { LIMITS, rateLimit } from "../lib/ratelimit";
 import type { UserRow } from "../lib/rows";
 import { userOut } from "../lib/serialize";
 import { nowIso } from "../lib/time";
@@ -66,6 +67,9 @@ auth.post("/login", async (c) => {
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const password = typeof body.password === "string" ? body.password : "";
   if (!email || !password || password.length > 1024) throw new ApiError("unauthorized", "Invalid email or password");
+  // Per-account limit on top of the per-IP one: a distributed (many-IP) guessing attack against a
+  // single account is capped too. Keyed by a hash so raw emails are not stored in rate_limits.
+  if (email.length <= 254) await rateLimit(c.env.DB, `login:${(await sha256Hex(email)).slice(0, 32)}`, LIMITS.login);
   const user = await c.env.DB.prepare("SELECT * FROM users WHERE email = ?1").bind(email).first<UserRow>();
   // Always run PBKDF2 so unknown emails take the same time as wrong passwords.
   const ok = await verifyPassword(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);

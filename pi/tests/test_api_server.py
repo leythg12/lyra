@@ -360,5 +360,55 @@ class PinTests(ApiTestBase):
         self.assertEqual(self.req("GET", "/api/player")[0], 200)
 
 
+
+class PinConfigTests(unittest.TestCase):
+    """CR-PL-2: ``Config.local_api_pin`` from lyra.conf / env, used by ``load_pin``."""
+
+    def setUp(self):
+        import os
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.conf = os.path.join(self._tmp.name, "lyra.conf")
+        self._env = {k: os.environ.pop(k) for k in ("LYRA_LOCAL_API_PIN", "LYRA_CONFIG") if k in os.environ}
+        self.addCleanup(lambda: os.environ.update(self._env))
+
+    def write(self, text):
+        with open(self.conf, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_config_reads_pin_from_file_and_env(self):
+        import os
+        from lyra.config import load_config
+        self.write("[lyra]\nlocal_api_pin = 1234 \n")
+        self.assertEqual(load_config(self.conf).local_api_pin, "1234")
+        os.environ["LYRA_LOCAL_API_PIN"] = "9876"
+        try:
+            self.assertEqual(load_config(self.conf).local_api_pin, "9876")
+        finally:
+            del os.environ["LYRA_LOCAL_API_PIN"]
+        self.write("[lyra]\nlocal_api_pin =\n")
+        self.assertIsNone(load_config(self.conf).local_api_pin)
+        self.write("[lyra]\n")
+        self.assertIsNone(load_config(self.conf).local_api_pin)
+
+    def test_load_pin_prefers_config_field_and_keeps_fallbacks(self):
+        import os
+        from pathlib import Path
+        from lyra.api.server import load_pin
+        from lyra.config import Config, Paths
+        os.environ["LYRA_CONFIG"] = self.conf  # missing file: no file fallback
+        try:
+            root = Paths(Path(self._tmp.name))
+            self.assertEqual(load_pin(Config(paths=root, local_api_pin="555")), "555")
+            self.assertEqual(load_pin(Config(paths=root, extra={"local_api_pin": "666"})), "666")
+            self.assertIsNone(load_pin(Config(paths=root)))
+            os.environ["LYRA_LOCAL_API_PIN"] = " 777 "
+            self.assertEqual(load_pin(Config(paths=root)), "777")
+        finally:
+            os.environ.pop("LYRA_LOCAL_API_PIN", None)
+            os.environ.pop("LYRA_CONFIG", None)
+
+
 if __name__ == "__main__":
     unittest.main()

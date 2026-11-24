@@ -80,7 +80,7 @@ lyra-core stdlib-only. The cost is the logical queue we keep in sync with MPD's 
 * **Gapless** is MPD's default for formats with accurate length (FLAC, WAV, Ogg, MP3 with
   LAME/Xing headers). Crossfade turns gapless off for those transitions, which is how MPD works.
   Crossfade 0–12 s (`player.crossfade_s`). MPD only crossfades when sample formats match.
-* **Equalizer: deferred.** Options evaluated:
+* **Equalizer: deferred** (full evaluation and the v1.x plan: `docs/FEATURES.md` §3). Options evaluated:
   1. ALSA `alsaequal` (LADSPA `caps` Eq10) as a PCM wrapped around the analog device. It costs
      ~2–5 % CPU on a Pi 4 at 44.1 kHz and needs `libasound2-plugin-equal` and an `asound.conf`
      change (Agents 2 and 4). It does not apply to the bluealsa output unless a second wrapped PCM

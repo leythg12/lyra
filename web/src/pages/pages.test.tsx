@@ -209,6 +209,59 @@ describe("Device detail", () => {
   });
 });
 
+describe("Device health warnings", () => {
+  it("shows running-hot and throttled badges from the reported system block", async () => {
+    const base = device();
+    const d = device({ state: { ...base.state!, system: { ...base.state!.system, cpu_temp_c: 77.4, throttled: true } } });
+    mockApi({
+      ...authed, ...emptyCommon,
+      "GET /devices/:id": { device: d, recent_syncs: [] },
+      "GET /devices/:id/commands": { items: [] },
+      "GET /tracks/:id": { track: track(1) },
+    });
+    renderApp(`/devices/${d.id}`);
+    expect(await screen.findByText("Running hot")).toBeInTheDocument();
+    expect(screen.getByText("Throttled")).toBeInTheDocument();
+    expect(screen.getByText("77.4 °C")).toBeInTheDocument();
+  });
+
+  it("shows no warning for a cool device", async () => {
+    const d = device();
+    mockApi({
+      ...authed, ...emptyCommon,
+      "GET /devices/:id": { device: d, recent_syncs: [] },
+      "GET /devices/:id/commands": { items: [] },
+      "GET /tracks/:id": { track: track(1) },
+    });
+    renderApp(`/devices/${d.id}`);
+    expect(await screen.findByText("48.2 °C")).toBeInTheDocument();
+    expect(screen.queryByText("Running hot")).not.toBeInTheDocument();
+  });
+});
+
+describe("Settings storage", () => {
+  it("shows storage by format in real bytes when format_bytes is reported (CR-WEB-1)", async () => {
+    mockApi({
+      ...authed, ...emptyCommon,
+      "GET /library/stats": { track_count: 4, total_bytes: 400e6, playlist_count: 0, device_count: 0, online_device_count: 0,
+        formats: { mp3: 3, flac: 1 }, format_bytes: { mp3: 100e6, flac: 300e6 } },
+    });
+    renderApp("/settings");
+    const flac = await screen.findByText(/1 track · 75%/);
+    expect(flac.textContent).toMatch(/^286 MB · /);
+    expect(screen.getByText(/3 tracks · 25%/)).toBeInTheDocument();
+  });
+
+  it("falls back to track-count shares without format_bytes", async () => {
+    mockApi({
+      ...authed, ...emptyCommon,
+      "GET /library/stats": { track_count: 4, total_bytes: 400e6, playlist_count: 0, device_count: 0, online_device_count: 0, formats: { mp3: 3, flac: 1 } },
+    });
+    renderApp("/settings");
+    expect(await screen.findByText("3 tracks · 75%")).toBeInTheDocument();
+  });
+});
+
 describe("Claim device", () => {
   it("pre-fills the code from the QR deep link and claims", async () => {
     const d = device();

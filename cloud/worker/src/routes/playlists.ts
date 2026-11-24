@@ -133,6 +133,8 @@ playlists.post("/import", async (c) => {
   const format = reqEnum(body.format, "format", ["m3u8", "json"] as const);
   const content = reqString(body.content, "content", { min: 1, max: 3 * 1024 * 1024, trim: false });
   const parsed = format === "m3u8" ? parseM3u(content) : parseJsonPlaylist(content);
+  // Bound the work (and the size of the `unmatched` echo) independently of the byte limit.
+  if (parsed.entries.length > MAX_IMPORT_ENTRIES) fail(`A playlist file can list at most ${MAX_IMPORT_ENTRIES} entries`);
   const lib = await c.env.DB
     .prepare("SELECT id, title, artist, sha256, original_filename FROM tracks WHERE user_id = ?1")
     .bind(uid)
@@ -165,7 +167,7 @@ playlists.post("/import", async (c) => {
       id = byFile.get(file) ?? byStem.get(file.replace(/\.[^.]+$/, ""));
     }
     if (id) ids.push(id);
-    else unmatched.push(e.label);
+    else unmatched.push(e.label.slice(0, MAX_LABEL));
   }
   if (ids.length > MAX_PLAYLIST_TRACKS) fail(`A playlist can hold at most ${MAX_PLAYLIST_TRACKS} tracks`);
   const name = body.name !== undefined ? validName(body.name) : (parsed.name?.trim() || "Imported playlist").slice(0, 120);
@@ -337,6 +339,9 @@ playlists.get("/:id/export", async (c) => {
 });
 
 // ---- import parsing -------------------------------------------------------------------------
+
+const MAX_IMPORT_ENTRIES = 2 * MAX_PLAYLIST_TRACKS;
+const MAX_LABEL = 300;
 
 interface ImportEntry { label: string; artist?: string; title?: string; path?: string; sha256?: string }
 
