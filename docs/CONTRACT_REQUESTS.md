@@ -156,3 +156,30 @@ playback starts at the next available one.
 On every m3u8 export (incl. `POST /api/internal/library-changed`), exports of playlists that no
 longer exist are moved to `playlists/deleted/` under `sync.deletion_policy=keep` and deleted under
 `mirror` (applies to local and cloud playlists alike).
+
+## Web (Agent 6) requests and notes
+
+### CR-WEB-1: storage usage by format
+`GET /library/stats` reports `formats` as **track counts** per format, but Settings has a
+"storage usage by format" view.
+**Request:** add `format_bytes: Partial<Record<AudioFormat, number>>` (additive).
+**Until then:** Settings shows the total storage (`total_bytes`) and each format's share of the
+**track count**.
+
+### CR-WEB-2: playlist artwork response shape
+API.md defines `PUT/DELETE /playlists/:id/artwork` only as "like track artwork". The web
+ignores the response body and refetches `GET /playlists/:id`. Suggest `{playlist: Playlist}` to
+match the track endpoints.
+
+### CR-WEB-3: claim code / ETag normalization (informational, compatible with CL-2 and the uploads route)
+- The web sends `claim_code` **without the dash**, uppercase, with Crockford look-alikes
+  mapped (O→0, I/L→1). The input auto-formats as `XXXX-XXXX`.
+- The web strips quotes and `W/` from part ETags before `POST /uploads/:id/parts/:n`.
+- In binding mode the web still calls `POST /uploads/:id/parts/:n` after each part PUT. CL-3 says
+  this is harmless. It also adds `X-Lyra-Client: web` to **same-origin** part URLs only, never to
+  presigned R2 URLs.
+
+### CR-WEB-4: smart playlists (follows CL-4)
+The web hides drag-reorder, add tracks and remove track for playlists with `smart_rules`, and
+the add-to-playlist picker leaves smart playlists out. To convert a smart playlist to a regular
+one, the user switches its type to "Regular" in the edit dialog, which sends `PATCH smart_rules: null`.
