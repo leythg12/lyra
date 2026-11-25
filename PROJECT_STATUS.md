@@ -44,6 +44,30 @@ policies, installer + image integration. See docs/SCREEN.md.
 ## Features being developed
 None in v1. Deferred items with reasons: docs/FEATURES.md (equalizer, favorites sync, OTA updates…).
 
+## v0.3.0 — icons + hotspot + fixes (branch `feature/hotspot-icons`, 2026-11-25)
+
+**Built:** Lucide icons everywhere (touchscreen icon font, local SPA inline SVG, LYRA Web) +
+emoji lint; `lyra-net` (single owner of Wi-Fi: Auto / Wi-Fi only / Hotspot modes, WPA2 hotspot
+`LYRA-XXXX` with first-boot password, join fallback, captive portal on the hotspot only);
+touchscreen + lyra.local Wi-Fi/hotspot UIs with join QR codes; fixed `/etc/asound.conf` (was
+rejected by alsa-lib 1.2.14 → no jack audio) with a build-time check against Debian's real
+alsa-lib/mpd/dnsmasq; Bluetooth "speaker busy" message; `wrangler.toml` git-ignored
+(template `wrangler.example.toml`); image version 0.3.0.
+
+| Suite | Result (2026-11-25) |
+|---|---|
+| Pi unittest | 374 OK on Windows (py3.14: 12 skipped = pygame UI + Linux-only; py3.11+pygame: 2 skipped) and on Linux/WSL (10 skipped = pygame) |
+| Cloud Worker | 53/53, `tsc` clean |
+| LYRA Web | 60/60, build OK (77.5 KB gz) |
+| End-to-end simulation | 18/18 (needs ≥ 5 % free disk where %TEMP% lives: the sync storage guard correctly refused downloads when C: had 4.5 % free) |
+| `check-os-config.sh` (Docker, debian:trixie) | asound.conf / mpd.conf / dnsmasq captive conf OK; fails (exit 1) on the v0.2 asound.conf |
+| Local SPA smoke test (jsdom) | icons, hotspot status, QR reveal, no emoji |
+
+**Hardware tests pending (not performed):** hotspot on brcmfmac (AP up, phones join, captive
+sheet on iOS/Android/Windows), join from hotspot + wrong-password fallback, jack audio with the
+fixed asound.conf, BT → jack → BT switching, touchscreen icon font legibility, lyra-net RAM.
+Checklist: docs/NETWORK.md "Test on the device".
+
 ## Outstanding bugs
 None known in software. Simulation-only caveats (fake MPD gives every file 180 s duration;
 fake BT adapter forgets pairings across restart) — see docs/TEST_REPORT.md.
