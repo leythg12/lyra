@@ -269,7 +269,9 @@ class Env:
     def _wrangler_cmd(self) -> list[str]:
         js = WORKER_DIR / "node_modules" / "wrangler" / "bin" / "wrangler.js"
         check(js.exists(), f"{js} not found - run `npm ci` in cloud/worker")
-        return ["node", str(js)]
+        cfg = WORKER_DIR / "wrangler.toml"            # git-ignored; fall back to the committed example
+        cfg = cfg if cfg.exists() else WORKER_DIR / "wrangler.example.toml"
+        return ["node", str(js), "--config", str(cfg)]
 
     def _node_env(self) -> dict[str, str]:
         env = dict(os.environ)

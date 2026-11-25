@@ -35,6 +35,12 @@ if [ ! -f "${ROOTFS_DIR}/boot/firmware/lyra-wifi.txt.example" ]; then
 	install -m 644 "${SRC_DIR}/pi/os/boot/lyra-wifi.txt.example" "${ROOTFS_DIR}/boot/firmware/lyra-wifi.txt.example"
 fi
 
+# Image identification ("lyra-os-v0.3.0" -> 0.3.0), shown by `lyra version` / diagnostics.
+echo "LYRA_IMAGE_VERSION=${IMG_NAME#lyra-os-v}" > "${ROOTFS_DIR}/etc/lyra-release"
+for f in var/lib/lyra-net/hotspot.json var/lib/lyra-net/state.json etc/NetworkManager/system-connections/lyra-hotspot.nmconnection; do
+	if [ -e "${ROOTFS_DIR}/${f}" ]; then echo "FATAL: ${f} (hotspot credentials) in the image" >&2; exit 1; fi
+done
+
 # Apt caches are not needed on the device.
 on_chroot << EOF
 apt-get clean

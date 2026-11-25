@@ -2,7 +2,8 @@
 # deployment/image-builder/build.sh copies this file into the pi-gen checkout; variables already
 # set in the environment (LYRA_*) override the defaults below.
 
-IMG_NAME="lyra-os"
+# Image version from deployment/image-builder/VERSION (exported by build.sh) -> lyra-os-v0.3.0
+IMG_NAME="lyra-os-v${LYRA_IMAGE_VERSION:-dev}"
 PI_GEN_RELEASE="LYRA OS"
 
 # Debian release: trixie (default, Raspberry Pi OS 13) or bookworm (fallback, Pi OS 12).

@@ -3,7 +3,7 @@
 [Unit]
 Description=LYRA core (player, local API, audio/bluetooth management)
 Documentation=file:///opt/lyra/docs/OS.md
-After=lyra-firstboot.service mpd.service bluetooth.service bluealsa.service sound.target
+After=lyra-firstboot.service lyra-net.service mpd.service bluetooth.service bluealsa.service sound.target
 Wants=lyra-firstboot.service mpd.service bluetooth.service bluealsa.service
 StartLimitIntervalSec=0
 
@@ -13,7 +13,7 @@ Type=notify
 NotifyAccess=main
 User=lyra
 Group=lyra
-SupplementaryGroups=audio bluetooth
+SupplementaryGroups=audio bluetooth lyra-net
 # '+' runs privileged (lyra cannot write /dev/rfkill); '-' = never block playback start on it.
 ExecStartPre=-+/usr/sbin/rfkill unblock bluetooth
 ExecStart=/usr/bin/python3 -m lyra.core

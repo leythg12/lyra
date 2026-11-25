@@ -280,7 +280,7 @@ class InstallerTest(unittest.TestCase):
 
     def test_image_config(self) -> None:
         cfg = (IMAGE / "config").read_text(encoding="utf-8")
-        for needle in ('IMG_NAME="lyra-os"', 'STAGE_LIST="stage0 stage1 stage2 stage-lyra"',
+        for needle in ('IMG_NAME="lyra-os-v${LYRA_IMAGE_VERSION', 'STAGE_LIST="stage0 stage1 stage2 stage-lyra"',
                        'TARGET_HOSTNAME="lyra"', 'FIRST_USER_NAME="lyra-admin"', 'DEPLOY_COMPRESSION="xz"',
                        "LYRA_RELEASE:-trixie"):
             self.assertIn(needle, cfg)

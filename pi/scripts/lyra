@@ -2,7 +2,7 @@
 # lyra - LYRA OS command line helper (installed as /usr/local/bin/lyra).
 #
 #   lyra status                 services, device ID, network, storage
-#   lyra logs [core|sync|screen|mpd|bt|firstboot|all] [-f]
+#   lyra logs [core|sync|screen|net|mpd|bt|firstboot|all] [-f]
 #   lyra diag [--offline]       JSON health checks (lyra.tools.diagnostics)
 #   lyra backup                 snapshot the database now
 #   lyra backups                list backups
@@ -61,7 +61,7 @@ unit_state() { systemctl is-active "$1" 2>/dev/null || true; }
 
 cmd_status() {
     printf '%-22s %s\n' "LYRA" "$(cat "$LYRA_PREFIX/VERSION" 2>/dev/null || echo '?')"
-    for u in lyra-core lyra-sync lyra-screen mpd bluetooth bluealsa avahi-daemon NetworkManager; do
+    for u in lyra-net lyra-core lyra-sync lyra-screen mpd bluetooth bluealsa avahi-daemon NetworkManager; do
         printf '%-22s %s\n' "$u" "$(unit_state "$u")"
     done
     printf '%-22s %s\n' "lyra-backup.timer" "$(unit_state lyra-backup.timer)"
@@ -88,12 +88,13 @@ cmd_logs() {
             core) units+=(-u lyra-core) ;;
             sync) units+=(-u lyra-sync) ;;
             screen) units+=(-u lyra-screen) ;;
+            net) units+=(-u lyra-net) ;;
             mpd) units+=(-u mpd) ;;
             bt|bluetooth) units+=(-u bluetooth -u bluealsa) ;;
             firstboot) units+=(-u lyra-firstboot -u lyra-wifi-import) ;;
             backup) units+=(-u lyra-backup) ;;
-            all) units+=(-u lyra-core -u lyra-sync -u lyra-screen -u mpd -u bluetooth -u bluealsa -u lyra-firstboot -u lyra-wifi-import) ;;
-            *) die "unknown log selector '$a' (core|sync|screen|mpd|bt|firstboot|backup|all)" ;;
+            all) units+=(-u lyra-net -u lyra-core -u lyra-sync -u lyra-screen -u mpd -u bluetooth -u bluealsa -u lyra-firstboot -u lyra-wifi-import) ;;
+            *) die "unknown log selector '$a' (core|sync|screen|net|mpd|bt|firstboot|backup|all)" ;;
         esac
     done
     [ ${#units[@]} -gt 0 ] || units=(-u lyra-core -u lyra-sync)

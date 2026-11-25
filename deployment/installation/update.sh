@@ -123,6 +123,7 @@ main() {
     if [ "$RESTART" = 1 ]; then
         systemctl daemon-reload
         log "restarting lyra-core and lyra-sync"
+        systemctl restart lyra-net.service || true
         systemctl restart lyra-core.service || true
         wait_active lyra-core.service || rollback
         systemctl restart lyra-sync.service || warn "lyra-sync failed to restart (see: lyra logs sync)"

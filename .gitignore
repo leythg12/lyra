@@ -12,3 +12,8 @@ work/
 .claude/worktrees/
 coverage/
 
+# Owner secrets / account-specific config (never commit). wrangler.toml is created from
+# cloud/worker/wrangler.example.toml (npm run dev/deploy do it automatically).
+cloud/worker/wrangler.toml
+cloud/worker/r2-cors.json
+r2-creds.png

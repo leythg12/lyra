@@ -70,6 +70,27 @@ All return the new PlayerState.
 | POST | `/api/bluetooth/forget` | `{address}` → removes pairing |
 | POST | `/api/bluetooth/power` | `{on:bool}` → `{adapter}`. Off: disconnects, powers the adapter down, disables auto-reconnect; persisted (setting `bluetooth.enabled`) across reboots. On: powers up and reconnects the preferred device. Used by the touchscreen; works from lyra.local too. |
 
+## Network: Wi-Fi + hotspot (proxied to lyra-net, docs/NETWORK.md)
+`503 unavailable` when lyra-net is not running. All changes are POSTs (`X-Lyra-Local` + optional PIN).
+| Method | Path | Body / Response |
+|---|---|---|
+| GET | `/api/network` | `{available,mode:"auto|client|hotspot",state:"client|hotspot|connecting|disconnected|off|unavailable",radio_on,device,ssid,signal,ip,hotspot:{active,ssid,ip:"10.42.0.1",clients,manual},hotspot_fallback_in_s,joining:{ssid,seconds}|null,last_join:{ssid,ok,error,at,fell_back_to_hotspot}|null,last_scan_at,saved:[{ssid,uuid}],error}` — never contains the hotspot password. Also embedded as `network` in `GET /api/status`. |
+| POST | `/api/network/scan` | `{}` → `{at,networks:[{ssid,signal,bars,secured,security,in_use,saved,uuid}],cached,reason?}`. While the hotspot is on, the last scan is returned (`cached:true`). |
+| POST | `/api/network/connect` | `{ssid,password?}` or `{uuid}` → `202 {status:"connecting",ssid,drops_connection,fallback}`. From hotspot mode this drops hotspot clients; on failure the hotspot is restored. Poll `GET /api/network` (`joining`, `last_join`). |
+| POST | `/api/network/forget` | `{uuid}` |
+| POST | `/api/network/mode` | `{mode:"auto"|"client"|"hotspot"}` → status |
+| POST | `/api/network/radio` | `{on:bool}` → status |
+| POST | `/api/network/hotspot/start` · `/stop` | `{}` → status. Stop in hotspot-only mode → `409 conflict`. |
+| POST | `/api/network/hotspot/config` | `{ssid?,password?}` (SSID 1–32 bytes, password 8–63 printable ASCII) → status |
+| POST | `/api/network/hotspot/reveal` | `{}` → `{ssid,password,qr_payload,urls,ip,qr_wifi_svg,qr_url_svg}` |
+
+Captive portal: on connections to **10.42.0.1** while the hotspot is active, OS connectivity
+checks (`/hotspot-detect.html`, `/generate_204`, `/connecttest.txt`, …) and requests with a foreign
+Host header get `302 Location: http://10.42.0.1/`. Elsewhere behaviour is unchanged.
+
+Bluetooth errors: `409 device_busy` = "Speaker is busy — disconnect it from your phone and retry"
+(BlueZ `br-connection-canceled`: the speaker still holds a link to another host).
+
 ## Settings
 | GET | `/api/settings` | all settings (keys of `lyra.config.DEFAULT_SETTINGS`) |
 | PATCH | `/api/settings` | partial map; validated per key |

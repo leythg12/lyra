@@ -24,7 +24,13 @@ npx wrangler whoami        # note the Account ID
 ```
 
 ## 2. Create the D1 database and put its id into wrangler.toml
+`cloud/worker/wrangler.toml` holds your account's values and is **git-ignored**; the committed
+template is `wrangler.example.toml` (`npm run dev` / `npm run deploy` copy it once if
+`wrangler.toml` is missing, and never overwrite it). Keep `r2-cors.json` and screenshots of
+credentials out of git too (both are in `.gitignore`).
 ```sh
+cd cloud/worker
+cp -n wrangler.example.toml wrangler.toml
 npx wrangler d1 create lyra-db
 ```
 Copy the printed `database_id` into `cloud/worker/wrangler.toml`. It replaces the placeholder

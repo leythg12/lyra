@@ -28,6 +28,7 @@ IMAGE=0 UPDATE=0 NO_APT=0 NO_START=0 FORCE=0 KEEP_KMS=0 NO_SCREEN=0
 HOSTNAME_WANTED="lyra" KEEP_HOSTNAME=0
 LYRA_USER=lyra
 SCREEN_USER=lyra-screen
+NET_USER=lyra-net
 PREFIX=/opt/lyra
 LIBDIR=/usr/local/lib/lyra
 STATE=/var/lib/lyra
@@ -205,6 +206,15 @@ create_user() {
         getent group "$g" >/dev/null || groupadd --system "$g"
         usermod -a -G "$g" "$SCREEN_USER"
     done
+    # Network owner (lyra-net): the only user with NetworkManager rights (50-lyra-network.rules).
+    # lyra-core (user lyra) joins group lyra-net to reach /run/lyra-net/control.sock (0660).
+    if ! getent group "$NET_USER" >/dev/null; then groupadd --system "$NET_USER"; fi
+    if ! id "$NET_USER" >/dev/null 2>&1; then
+        useradd --system --gid "$NET_USER" --home-dir /var/lib/lyra-net --no-create-home \
+            --shell /usr/sbin/nologin --comment "LYRA network manager" "$NET_USER"
+        log "created system user $NET_USER"
+    fi
+    usermod -a -G "$NET_USER" "$LYRA_USER"
 }
 
 state_dirs() {
@@ -251,7 +261,7 @@ install_code() {
     echo "${version}${rev:+ ($rev)}" > "$PREFIX/VERSION"
     mkdir -p "$PREFIX/docs"
     local doc
-    for doc in OS.md FIRST_BOOT.md SCREEN.md; do
+    for doc in OS.md FIRST_BOOT.md SCREEN.md NETWORK.md; do
         [ -f "$SRC/docs/$doc" ] && install -m 0644 "$SRC/docs/$doc" "$PREFIX/docs/$doc"
     done
     log "installed LYRA $version to $PREFIX"
@@ -268,7 +278,7 @@ install_scripts() {
 install_units() {
     local u
     for u in lyra-firstboot.service lyra-core.service lyra-sync.service lyra-backup.service \
-             lyra-backup.timer lyra-wifi-import.service lyra-screen.service; do
+             lyra-backup.timer lyra-wifi-import.service lyra-screen.service lyra-net.service; do
         install_file "pi/os/systemd/$u" "/etc/systemd/system/$u" 0644
     done
     install_file pi/os/systemd/mpd.service.d/lyra.conf /etc/systemd/system/mpd.service.d/lyra.conf 0644
@@ -279,6 +289,8 @@ install_configs() {
     install_config pi/os/lyra/lyra.conf /etc/lyra/lyra.conf
     install_file pi/os/avahi/lyra-http.service /etc/avahi/services/lyra-http.service 0644
     install_file pi/os/network/NetworkManager-lyra.conf /etc/NetworkManager/conf.d/90-lyra.conf 0644
+    # Captive portal DNS for the hotspot only (NetworkManager's shared-mode dnsmasq).
+    install_file pi/os/network/dnsmasq-shared-lyra.conf /etc/NetworkManager/dnsmasq-shared.d/lyra-captive.conf 0644
     install_file pi/os/system/journald-lyra.conf /etc/systemd/journald.conf.d/90-lyra.conf 0644
     install_file pi/os/system/sysctl-lyra.conf /etc/sysctl.d/90-lyra.conf 0644
     install_file pi/os/system/tmpfiles-lyra.conf /etc/tmpfiles.d/lyra.conf 0644
@@ -393,7 +405,7 @@ configure_services() {
         esac
     done < "$SRC/pi/os/system/services.txt"
 
-    for u in lyra-firstboot.service lyra-wifi-import.service lyra-core.service lyra-sync.service lyra-backup.timer; do
+    for u in lyra-firstboot.service lyra-wifi-import.service lyra-net.service lyra-core.service lyra-sync.service lyra-backup.timer; do
         sysd enable "$u"
     done
     if [ "$NO_SCREEN" = 0 ]; then sysd enable lyra-screen.service; else sysd disable lyra-screen.service; fi
@@ -418,6 +430,7 @@ start_services() {
         fi
     done
     systemctl start lyra-firstboot.service || warn "lyra-firstboot failed (see: journalctl -u lyra-firstboot)"
+    systemctl restart lyra-net.service || warn "lyra-net failed to start (see: lyra logs net)"
     systemctl restart lyra-core.service || warn "lyra-core failed to start (see: lyra logs core)"
     systemctl restart lyra-sync.service || warn "lyra-sync failed to start (see: lyra logs sync)"
     if [ "$NO_SCREEN" = 0 ]; then
@@ -434,6 +447,11 @@ image_safety_check() {
     local f
     for f in device/identity.json device/credentials.json device/firstboot.done database/lyra.db; do
         [ ! -e "$STATE/$f" ] || die "image mode: $STATE/$f exists - refusing to build an image with a device identity/database"
+    done
+    # Hotspot credentials are generated on each device's first boot - never baked into an image.
+    for f in /var/lib/lyra-net/hotspot.json /var/lib/lyra-net/state.json \
+             /etc/NetworkManager/system-connections/lyra-hotspot.nmconnection; do
+        [ ! -e "$f" ] || die "image mode: $f exists - refusing to build an image with hotspot credentials"
     done
 }
 

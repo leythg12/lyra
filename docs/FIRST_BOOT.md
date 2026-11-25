@@ -11,7 +11,7 @@ You need:
 ## 1. Flash the card
 
 1. Open Raspberry Pi Imager. Choose **Raspberry Pi 4**, then **Use custom** and select the
-   `lyra-os.img.xz` file. If you install LYRA on plain Raspberry Pi OS instead, see
+   `lyra-os-v0.3.0.img.xz` file. If you install LYRA on plain Raspberry Pi OS instead, see
    `deployment/installation/README.md`.
 2. Select your microSD card.
 3. When Imager offers **OS customisation**, choose **Edit settings**:
@@ -32,7 +32,7 @@ country=FR
 ```
 
 LYRA reads this file at boot, saves the network and then **erases the file**. You can also skip
-Wi-Fi entirely and plug in an Ethernet cable.
+Wi-Fi entirely: see *No Wi-Fi at all* below.
 
 ## 2. Boot
 
@@ -41,6 +41,23 @@ is expanded and the device identity is created). Later boots take under a minute
 
 LYRA keeps retrying Wi-Fi forever. If your router was off, LYRA connects by itself when the
 router comes back.
+
+## No Wi-Fi at all: LYRA's own hotspot
+
+If no known Wi-Fi connects within about 45 seconds, LYRA starts its **own Wi-Fi** called
+`LYRA-XXXX` (WPA2, password generated on the first boot).
+
+1. On the touchscreen: **Settings → Wi-Fi → Hotspot → Show QR code to join**. Scan the left QR
+   code with your phone's camera to join; the name and password are printed under it too.
+2. The phone usually opens LYRA by itself (captive portal). If not, scan the right QR code or open
+   **http://10.42.0.1** (or http://lyra.local).
+3. Everything that does not need the internet works: playback, library, playlists, outputs,
+   Bluetooth, settings. To join your home Wi-Fi later: **Settings → Wi-Fi → Networks** (the phone
+   on the hotspot is disconnected while LYRA switches; if the password is wrong LYRA comes back to
+   its hotspot within about a minute).
+
+Modes (Settings → Wi-Fi): **Auto** (default), **Wi-Fi only** (never start the hotspot),
+**Hotspot only** (car, travel). Details: `docs/NETWORK.md`.
 
 ## 3. Open LYRA
 

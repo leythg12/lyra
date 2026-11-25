@@ -1,4 +1,5 @@
-﻿import path from "node:path";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
@@ -13,7 +14,8 @@ export default defineConfig(async () => {
     },
     plugins: [
       cloudflareTest({
-        wrangler: { configPath: "./wrangler.toml" },
+        // wrangler.toml is git-ignored (account values); tests run from the committed example.
+        wrangler: { configPath: existsSync(path.join(here, "wrangler.toml")) ? "./wrangler.toml" : "./wrangler.example.toml" },
         miniflare: {
           bindings: { TEST_MIGRATIONS: migrations },
         },

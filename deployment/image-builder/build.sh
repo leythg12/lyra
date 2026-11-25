@@ -57,6 +57,10 @@ case "$WORKDIR" in /mnt/[a-z]/*) die "on WSL2 build on the Linux filesystem (e.g
 PIGEN="$WORKDIR/pi-gen"
 mkdir -p "$WORKDIR"
 
+# ---- 0. validate audio config with the real Debian alsa-lib / mpd (Docker; skipped without it) ---
+log "checking audio + network configuration against debian:$RELEASE"
+bash "$HERE/check-os-config.sh" "$RELEASE" || die "OS configuration check failed (see above)"
+
 # ---- 1. pi-gen checkout at the pinned commit ----------------------------------------------------
 if [ -d "$PIGEN/.git" ]; then
     current="$(git -C "$PIGEN" rev-parse HEAD)"
@@ -80,7 +84,7 @@ SRC_STAGE="$PIGEN/stage-lyra/01-lyra/files/lyra-src"
 rm -rf "$SRC_STAGE"
 mkdir -p "$SRC_STAGE"
 (cd "$REPO" && tar --exclude='__pycache__' --exclude='*.pyc' --exclude='pi/tests' \
-    -cf - pi/lyra pi/os pi/scripts deployment/installation docs/OS.md docs/FIRST_BOOT.md docs/SCREEN.md) \
+    -cf - pi/lyra pi/os pi/scripts deployment/installation docs/OS.md docs/FIRST_BOOT.md docs/SCREEN.md docs/NETWORK.md) \
     | (cd "$SRC_STAGE" && tar -xf -)
 # Git on Windows/exFAT may not keep the executable bit; pi-gen silently SKIPS non-executable
 # NN-run.sh / prerun.sh, so set it explicitly. Also normalise CRLF line endings.
@@ -95,6 +99,7 @@ touch "$PIGEN/stage2/SKIP_IMAGES"
 # ---- 3. resolved config (Docker sources it inside the container, without our environment) -------
 (
     export LYRA_RELEASE="$RELEASE"
+    export LYRA_IMAGE_VERSION="$(tr -d ' \r\n' < "$HERE/VERSION")"
     # shellcheck source=config
     . "$HERE/config"
     for v in IMG_NAME PI_GEN_RELEASE RELEASE STAGE_LIST TARGET_HOSTNAME FIRST_USER_NAME \

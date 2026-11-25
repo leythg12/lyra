@@ -4,10 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
-    "migrate:local": "wrangler d1 migrations apply lyra-db --local",
-    "migrate:remote": "wrangler d1 migrations apply lyra-db --remote",
+    "dev": "node scripts/ensure-wrangler-config.mjs && wrangler dev",
+    "deploy": "node scripts/ensure-wrangler-config.mjs && wrangler deploy",
+    "migrate:local": "node scripts/ensure-wrangler-config.mjs && wrangler d1 migrations apply lyra-db --local",
+    "migrate:remote": "node scripts/ensure-wrangler-config.mjs && wrangler d1 migrations apply lyra-db --remote",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

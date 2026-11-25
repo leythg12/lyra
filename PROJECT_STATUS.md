@@ -1,6 +1,6 @@
 # LYRA — Project status
 
-_Last updated: 2026-11-24 (lead architect). Branch `worktree-lyra-v1`._
+_Last updated: 2026-11-25. Branch `feature/hotspot-icons` (image v0.3.0)._
 
 ## Team (Claude Code subagents) — all phases delivered
 | # | Role | Delivered |
@@ -27,6 +27,20 @@ remote control, Bluetooth + 3.5 mm output switching with safe fallback, playback
 touch calibration), lyra-core paging + Bluetooth power/battery endpoints, systemd unit, polkit/D-Bus
 policies, installer + image integration. See docs/SCREEN.md.
 
+**Image v0.3.0 (branch `feature/hotspot-icons`):**
+* **Built-in hotspot** - new `lyra-net` service, the single owner of Wi-Fi state: modes Auto /
+  Wi-Fi only / Hotspot only, `LYRA-XXXX` WPA2 hotspot (password generated on first boot), joins
+  with automatic fallback to the hotspot (wrong password / not found), captive portal limited to
+  the hotspot address, QR codes, scan cache in AP mode. `/api/network/*` in lyra-core; touchscreen
+  and lyra.local UIs. docs/NETWORK.md.
+* **Lucide icons everywhere** (touchscreen icon font, lyra.local inline SVG, LYRA Web) from one
+  generator (`tools/icons/build_icons.py`, lucide-static 1.67.0, ISC); emoji lint in the test suite.
+* **Fixes from image v0.2:** `/etc/asound.conf` broke ALSA entirely on trixie
+  (`defaults.pcm.card Headphones` -> "card is not a string", every open -22) - rewritten, and
+  `deployment/image-builder/check-os-config.sh` now validates asound.conf, mpd.conf and the captive
+  dnsmasq file with the real Debian packages before every image build (verified to fail on the old
+  file). Bluetooth "speaker busy" (`br-connection-canceled`) shown as an actionable message.
+  `wrangler.toml` / `r2-cors.json` / `r2-creds.png` git-ignored (template: `wrangler.example.toml`).
 ## Features being developed
 None in v1. Deferred items with reasons: docs/FEATURES.md (equalizer, favorites sync, OTA updates…).
 
@@ -39,9 +53,11 @@ fake BT adapter forgets pairings across restart) — see docs/TEST_REPORT.md.
 |---|---|---|
 | Cloud Worker (workerd + local D1/R2) | `cd cloud/worker && npx vitest run` | **53/53 passed**; `tsc --noEmit` clean |
 | Web | `cd web && npm test` / `npm run build` | **60/60 passed**; build OK (initial JS 76 KB gz) |
-| Pi (unittest) | `python -m unittest discover -s pi/tests -t pi` | **338 OK** on Python 3.11 + pygame (1 skip: 0600-mode test, Windows only). On Python 3.14 without pygame: 338 OK, 10 skipped (9 touchscreen UI tests need pygame). |
+| Pi (unittest) | `python -m unittest discover -s pi/tests -t pi` | v0.3 (2026-11-25): **374 OK** on Python 3.11 + pygame (2 Linux-only skips on Windows), 374 OK on Python 3.14 (UI tests skipped without pygame), 374 OK on Linux/WSL. |
+| Network / icons | `tests.test_net`, `test_no_emoji`, `test_os_network`, `tools/lint_no_emoji.py` | mode state machine, join fallback, password generation/validation, captive portal only on the hotspot address, polkit scope, no emoji in 77 UI files - all pass |
+| OS config vs real Debian | `deployment/image-builder/check-os-config.sh` (Docker, debian:trixie) | asound.conf (alsa-lib 1.2.14), mpd.conf (MPD 0.24.4), captive dnsmasq (2.91): OK |
 | Touchscreen checks | `systemd-analyze verify lyra-screen.service` (systemd 259, WSL) / `build.sh --prepare-only` | unit verifies clean (exposure 3.9 OK); pinned pi-gen checkout + staging include the screen module, unit, policies and packages |
-| End-to-end simulation | `python tests/e2e/run_e2e.py` | **18/18 steps passed** (real wrangler dev + real Pi daemons with fake MPD/BT) |
+| End-to-end simulation | `python tests/e2e/run_e2e.py` | **18/18 steps passed** (re-run 2026-11-25 on v0.3). Note: the simulated Pi lives in `%TEMP%`; the downloader's free-space guard (keep 5 %) stalls step 8 if that drive is >95 % full - set TEMP to a roomier drive. |
 
 ## Tests failed
 None.
@@ -53,6 +69,7 @@ gapless/crossfade audibility, power-cut reboot persistence, RAM/CPU/thermal meas
 (all RAM figures in docs are **estimates**). Checklists: docs/AUDIO.md §10, docs/TEST_REPORT.md.
 Touchscreen: piscreen overlay + touch detection on a real GeeekPi panel, calibration, orientation/colours,
 SPI refresh rate, lyra-screen RSS (target < 80 MB), polkit grants against real NetworkManager/logind.
+v0.3: hotspot on brcmfmac (AP up, phone joins, captive sheet opens on iOS/Android/Windows), join from hotspot incl. wrong-password fallback, scan refusal in AP mode, jack audio with the fixed asound.conf, analog <-> Bluetooth switching, busy-speaker message with a real phone-held speaker.
 
 ## Deployment requirements (owner action — no credentials available here)
 1. Cloudflare account with Workers, D1, R2; zone `leyth.dev` on Cloudflare.

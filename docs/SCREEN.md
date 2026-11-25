@@ -11,15 +11,19 @@ XPT2046/ADS7846 resistive touch) mounted on the GPIO header — no laptop, no X1
 |---|---|
 | **Now Playing** | artwork, title / artist / album, progress (tap or drag to seek), shuffle, previous, play/pause, next, repeat (off → all → one), volume −/+ (long-press = ±20), **Jack ⇄ Bluetooth** output toggle |
 | **Library** | Artists · Albums · Playlists → drill down → tap a track to play (the album/artist/playlist becomes the queue); *Play all* / *Shuffle*; **A–Z** jump; **search** with the on-screen keyboard. Lists are fetched 40 rows at a time while you scroll. |
-| **Settings → Wi-Fi** | current network, signal, IP; Wi-Fi on/off; *Scan networks*; tap a network → password keyboard → connect; tap a saved network to join it; long-press (or tap the connected one) → *Forget* |
+| **Settings → Wi-Fi** | status (Wi-Fi network + signal + IP, or hotspot + connected devices, or the time left before the hotspot starts), Wi-Fi on/off, mode **Auto / Wi-Fi only / Hotspot**; *Networks*: scan (or the last scan while the hotspot is on), *Other network…* to type an SSID, password keyboard, warning before leaving hotspot mode, live result incl. "wrong password - hotspot is back"; long-press a saved network → *Forget*; *Hotspot*: on/off, name and password (view / edit with the keyboard), **QR codes** to join + open LYRA. All through lyra-core → lyra-net (docs/NETWORK.md). |
 | **Settings → Bluetooth** | connected device + battery % (when the headset reports it); Bluetooth on/off; *Scan for devices*; tap a new device → **Pair → Trust → Connect** with a per-step result; tap a paired one to connect; long-press → Disconnect / Remove |
 | **Settings → System** | device name + version, LYRA ID, IP address, temperature, free storage; **Restart LYRA**, **Reboot**, **Shut down**, **Calibrate touch** |
 
 Rendered by the real UI code (headless, against lyra-core with the fake MPD/Bluetooth backends):
 
-| Now Playing | Library | Bluetooth | System | Keyboard |
-|---|---|---|---|---|
-| ![](screen/now-playing.png) | ![](screen/library.png) | ![](screen/settings-bluetooth.png) | ![](screen/settings-system.png) | ![](screen/keyboard.png) |
+| Now Playing | Wi-Fi (hotspot on) | Networks (AP mode: last scan) | Hotspot |
+|---|---|---|---|
+| ![](screen/now-playing.png) | ![](screen/settings-wifi.png) | ![](screen/networks.png) | ![](screen/hotspot.png) |
+
+| Join QR codes | Bluetooth | Keyboard |
+|---|---|---|
+| ![](screen/hotspot-qr.png) | ![](screen/settings-bluetooth.png) | ![](screen/keyboard.png) |
 
 First start: a 4-point **touch calibration** (tap four crosses) runs once and is saved in
 `/var/lib/lyra-screen/touch-calibration.json`. Recalibrate any time from *System* or with
@@ -55,7 +59,7 @@ pins) unless `dtoverlay=audremap` is set — LYRA never sets it — so analog au
 | `Requires=lyra-core.service` | `Wants=` + `After=` | With `Requires=`, a lyra-core restart would also stop the screen; with `Wants=` the screen stays up and shows *Connecting…* (retry every 5 s) as requested. |
 | `sudo shutdown -h now` | `systemctl poweroff` / `reboot` / `restart` via polkit | The service runs without root and without sudo; polkit (`50-lyra.rules`) allows exactly these actions for `lyra-screen`. |
 | `bluetooth.py` via bluetoothctl/D-Bus | via lyra-core's local API | lyra-core already owns BlueZ (preferred device, auto-reconnect, one sink at a time, output switching). Two owners would fight. The same endpoints serve http://lyra.local, so pairing/connecting works identically from both. |
-| polkit: all `org.freedesktop.NetworkManager.*` | only network-control, settings.modify.system/own, enable-disable-wifi, wifi.scan | Least privilege; these are exactly the actions nmcli needs for scan/connect/forget/radio. |
+| polkit: all `org.freedesktop.NetworkManager.*` for the screen | v0.3: the screen has **no** NetworkManager rights; only `lyra-net` gets 5 actions | One owner of network state (docs/NETWORK.md). |
 
 ## Architecture
 
@@ -64,7 +68,7 @@ pins) unless `dtoverlay=audremap` is set — LYRA never sets it — so analog au
                                                                            │ tap / long-press / swipe / drag
  lyra-core local API (127.0.0.1:80) ◄── api_client ◄── ui.App (pygame surfaces) ──► display ──► /dev/fbN
                                          │                     │
- nmcli (polkit) ◄── wifi.WifiManager ◄───┘                     └── poller thread: /api/player every 1 s,
+ lyra-net (via lyra-core) ◄── wifi.py ◄──┘                     └── poller thread: /api/player every 1 s,
                                                                    /api/audio 5 s, /api/status 30 s;
                                                                    progress interpolated every 250 ms
 ```
@@ -74,7 +78,8 @@ pins) unless `dtoverlay=audremap` is set — LYRA never sets it — so analog au
 * `touch.py` — device discovery by name, evdev reader (falls back to raw `struct input_event`
   decoding if python3-evdev is missing), 4-point calibration (detects swapped/inverted axes), gestures.
 * `display.py` — framebuffer discovery and dirty-band writes.
-* `api_client.py`, `wifi.py`, `bluetooth.py` — lyra-core API, nmcli, Bluetooth via lyra-core.
+* `api_client.py`, `wifi.py`, `bluetooth.py` — lyra-core API; Wi-Fi/hotspot and Bluetooth both go through lyra-core (no nmcli/bluetoothctl in the screen process).
+* `icons.py` + `assets/lucide.ttf` — **Lucide** icon font (ISC, `assets/LICENSE.lucide.txt`), subset to the glyphs used and rendered with pygame.font (tinted, scaled, cached per name/size/colour). No emoji or Unicode symbol glyphs anywhere (`tools/lint_no_emoji.py` enforces it). Regenerate with `tools/icons/build_icons.py`.
 
 New lyra-core endpoints used by the screen (also available to http://lyra.local):
 `GET /api/artists|albums?limit=&offset=&prefix=` (paging + A–Z), `POST /api/bluetooth/power`
@@ -115,7 +120,7 @@ python -m unittest tests.test_screen                 # from pi/; UI tests need p
 | UI shows but touch does nothing | `grep -A4 ADS7846 /proc/bus/input/devices`; `lyra logs screen` ("touch controller not found") |
 | Touch lands in the wrong place | *Settings → System → Calibrate touch* or `sudo lyra calibrate` |
 | "Connecting…" forever | lyra-core down: `lyra status`, `lyra logs core` |
-| Wi-Fi: "Not allowed to change Wi-Fi" | polkit rule missing/polkitd not installed: `ls /etc/polkit-1/rules.d/50-lyra-network.rules`, `systemctl status polkit` |
+| Wi-Fi: "Not allowed to change Wi-Fi" / "Network service is starting" | `systemctl status lyra-net`, `lyra logs net`; polkit rule for lyra-net: `ls /etc/polkit-1/rules.d/50-lyra-network.rules`, `systemctl status polkit` |
 | Reboot/Shut down fails | same polkit check (`50-lyra.rules`) |
 | Console text flickers on the panel | happens only without HDMI (panel = console); the UI repaints fully every 60 s. Add `quiet` to cmdline.txt to reduce kernel messages. |
 

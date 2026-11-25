@@ -1,0 +1,55 @@
+# LYRA network owner: Wi-Fi client vs hotspot (mode watchdog, joins with automatic fallback,
+# hotspot profile). The ONLY process allowed to change networking (polkit:
+# 50-lyra-network.rules). lyra-core reaches it through /run/lyra-net/control.sock (group
+# lyra-net, 0660); the touchscreen and web UI go through lyra-core's /api/network/*.
+[Unit]
+Description=LYRA network manager (Wi-Fi + hotspot)
+Documentation=file:///opt/lyra/docs/NETWORK.md
+After=NetworkManager.service lyra-wifi-import.service
+Wants=NetworkManager.service
+Before=lyra-core.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=lyra-net
+Group=lyra-net
+# Pi OS keeps Wi-Fi rfkill-blocked until a WLAN country is set; the hotspot uses 2.4 GHz
+# channel 6, which is allowed in every regulatory domain (including the default world domain).
+ExecStartPre=-+/usr/sbin/rfkill unblock wifi
+ExecStart=/usr/bin/python3 -m lyra.net
+Environment=PYTHONPATH=/opt/lyra
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+# Hotspot credentials (generated on first boot, never in the image) + mode: 0700 / files 0600.
+StateDirectory=lyra-net
+StateDirectoryMode=0700
+RuntimeDirectory=lyra-net
+RuntimeDirectoryMode=0750
+UMask=0077
+Restart=always
+RestartSec=3
+MemoryMax=48M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+# AF_UNIX: D-Bus (nmcli -> NetworkManager) + control socket; AF_NETLINK: iw station dump.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

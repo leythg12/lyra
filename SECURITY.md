@@ -301,3 +301,18 @@ Please report security issues privately. Do not open a public issue. Email the m
 You will get an acknowledgement within 7 days. Fixes for confirmed High and Critical issues are
 targeted within 30 days, and reporters are credited unless they prefer otherwise. Please do not
 test against other users' data or run denial-of-service tests against the production instance.
+
+## v0.3 additions: hotspot, network ownership, icons
+
+| ID | Area | Control | Status |
+|---|---|---|---|
+| SEC-30 | Network ownership | Only `lyra-net` (own system user, no login) has NetworkManager rights; polkit grants exactly `network-control`, `settings.modify.system`, `enable-disable-wifi`, `wifi.scan`, `wifi.share.protected` (`pi/os/polkit/50-lyra-network.rules`). The touchscreen lost its NM rights; lyra-core reaches lyra-net through a 0660 Unix socket (group `lyra-net`). | implemented, `test_os_network.py` |
+| SEC-31 | Network API | `/api/network/*` changes are POSTs → `X-Lyra-Local: 1` + optional PIN, like all settings. The hotspot password is never in a GET; only `POST /api/network/hotspot/reveal`. On the hotspot the network itself is WPA2-protected. | implemented, `test_net.py` |
+| SEC-32 | Hotspot secret | 12 chars from a 31-symbol alphabet (`secrets`, ≈59 bits), generated on first boot, `/var/lib/lyra-net/hotspot.json` 0600 in a 0700 dir. `install.sh --image` and the pi-gen stage abort if hotspot credentials or the NM hotspot profile exist in the image. Password on nmcli's argv (accepted, same as SEC-18). | implemented |
+| SEC-33 | Captive portal | DNS hijack (`address=/#/10.42.0.1`) only in NetworkManager's shared-mode dnsmasq (hotspot). lyra-core redirects foreign Host names only for connections to 10.42.0.1 while the hotspot is active; on home networks the 421 Host check (DNS-rebinding guard) is unchanged. Redirect target is a fixed URL (no open redirect). | implemented, `test_net.py` |
+| SEC-34 | Join fallback | A failed join (wrong password / not found / timeout) deletes the half-created profile and restores the hotspot, so a mistyped password cannot lock the owner out. | implemented, `test_net.py` |
+| SEC-35 | Owner secrets in git | `cloud/worker/wrangler.toml` (account values) is git-ignored; the committed template is `wrangler.example.toml`. `r2-cors.json`, `r2-creds.png` ignored. | implemented |
+| SEC-36 | Offline UIs | Touchscreen and lyra.local load nothing from the internet (icons: local Lucide font / inline SVG, no CDN). | `test_no_emoji.py` |
+
+Residual: anyone within Wi-Fi range who has the hotspot password (shown on the touchscreen) gets
+the same access as a LAN client; set `local_api_pin` if the touchscreen can be seen by others.

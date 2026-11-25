@@ -73,6 +73,16 @@ else changes. To remove the overlay and the service on a device without a panel,
 Check: `lyra status` (shows `lyra-screen`), `lyra logs screen`, `ls /sys/class/graphics/*/name`. The installer is idempotent, so you can run it again at any time. It never
 touches your music, database or identity in `/var/lib/lyra`.
 
+## Wi-Fi hotspot (no router needed)
+
+`install.sh` also installs `lyra-net` (the single owner of Wi-Fi state: `lyra-net.service`, user
+`lyra-net`, polkit rule `50-lyra-network.rules`), `dnsmasq-base` (NetworkManager's shared mode)
+and `/etc/NetworkManager/dnsmasq-shared.d/lyra-captive.conf` (captive portal, hotspot only).
+In **Auto** mode LYRA starts its own WPA2 network `LYRA-XXXX` when no known Wi-Fi is available;
+the password is generated on first start (`/var/lib/lyra-net/hotspot.json`). Show it on the
+touchscreen (*Settings → Wi-Fi → Hotspot*) or at http://lyra.local (*Device*). See
+`docs/NETWORK.md`. Check with `lyra status` and `lyra logs net`.
+
 ## Updating
 
 ```sh

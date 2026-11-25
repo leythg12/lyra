@@ -41,7 +41,7 @@ fi
 if [ -d /boot/firmware ]; then BOOT=/boot/firmware; else BOOT=/boot; fi
 
 log "stopping and disabling LYRA services"
-for u in lyra-screen.service lyra-sync.service lyra-core.service lyra-backup.timer lyra-backup.service \
+for u in lyra-screen.service lyra-net.service lyra-sync.service lyra-core.service lyra-backup.timer lyra-backup.service \
          lyra-firstboot.service lyra-wifi-import.service; do
     systemctl disable --now "$u" >/dev/null 2>&1 || true
 done
@@ -102,7 +102,10 @@ if [ "$PURGE" = 1 ]; then
         userdel lyra 2>/dev/null || warn "could not delete user lyra"
     fi
     getent group lyra >/dev/null && groupdel lyra 2>/dev/null || true
-    rm -rf /var/lib/lyra-screen
+    rm -rf /var/lib/lyra-screen /var/lib/lyra-net
+    nmcli connection delete id lyra-hotspot >/dev/null 2>&1 || true
+    if id lyra-net >/dev/null 2>&1; then userdel lyra-net 2>/dev/null || warn "could not delete user lyra-net"; fi
+    getent group lyra-net >/dev/null && groupdel lyra-net 2>/dev/null || true
     if id lyra-screen >/dev/null 2>&1; then userdel lyra-screen 2>/dev/null || warn "could not delete user lyra-screen"; fi
     getent group lyra-screen >/dev/null && groupdel lyra-screen 2>/dev/null || true
 else

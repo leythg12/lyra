@@ -25,3 +25,5 @@ python3-evdev
 fbset
 fonts-dejavu-core
 polkitd
+# Hotspot: NetworkManager's shared mode runs the dnsmasq binary itself (no dnsmasq service)
+dnsmasq-base
