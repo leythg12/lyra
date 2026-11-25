@@ -10,12 +10,16 @@
 <body>
 <header class="top">
   <div class="brand">LYRA</div>
-  <div class="conn" id="conn" title="Connection to this LYRA">●</div>
+  <div class="top-ic">
+    <span id="net-ind" class="ind" title="Network"></span>
+    <span id="cloud-ind" class="ind" title="Cloud sync"></span>
+    <span class="conn" id="conn" title="Connection to this LYRA" data-icon="circle"></span>
+  </div>
 </header>
 <main id="main">
   <section id="v-now" class="view">
     <div class="np">
-      <div class="art" id="np-art"><div class="art-ph">♪</div></div>
+      <div class="art" id="np-art"><div class="art-ph" data-icon="music"></div></div>
       <div class="np-meta">
         <h1 id="np-title">Nothing playing</h1>
         <p id="np-sub" class="muted">Pick something from your library</p>
@@ -26,13 +30,13 @@
         <span id="np-dur" class="time">0:00</span>
       </div>
       <div class="controls">
-        <button class="icon" id="b-shuffle" aria-label="Shuffle" title="Shuffle">⤮</button>
-        <button class="icon" id="b-prev" aria-label="Previous">⏮</button>
-        <button class="play" id="b-play" aria-label="Play/Pause">▶</button>
-        <button class="icon" id="b-next" aria-label="Next">⏭</button>
-        <button class="icon" id="b-repeat" aria-label="Repeat" title="Repeat">↻</button>
+        <button class="icon" id="b-shuffle" aria-label="Shuffle" title="Shuffle" data-icon="shuffle"></button>
+        <button class="icon" id="b-prev" aria-label="Previous" data-icon="skip-back"></button>
+        <button class="play" id="b-play" aria-label="Play/Pause" data-icon="play"></button>
+        <button class="icon" id="b-next" aria-label="Next" data-icon="skip-forward"></button>
+        <button class="icon" id="b-repeat" aria-label="Repeat" title="Repeat" data-icon="repeat"></button>
       </div>
-      <div class="vol"><span class="muted">🔈</span><input type="range" id="np-vol" min="0" max="100" aria-label="Volume"><span id="np-volv" class="time">0</span></div>
+      <div class="vol"><span class="muted" data-icon="volume-1"></span><input type="range" id="np-vol" min="0" max="100" aria-label="Volume"><span id="np-volv" class="time">0</span></div>
       <div class="row-opts">
         <label>Output
           <select id="np-output"><option value="analog">3.5 mm jack</option><option value="bluetooth">Bluetooth</option></select>
@@ -77,6 +81,25 @@
   </section>
 
   <section id="v-device" class="view" hidden>
+    <div class="card" id="net-card">
+      <h2>Wi-Fi &amp; hotspot</h2>
+      <div id="net-status" class="netst"></div>
+      <p class="muted small">Mode</p>
+      <div class="seg" id="net-mode"><button data-m="auto">Auto</button><button data-m="client">Wi-Fi only</button><button data-m="hotspot">Hotspot only</button></div>
+      <p id="net-mode-note" class="muted small"></p>
+      <div class="card-h"><h3>Networks</h3><button id="net-scan" class="ghost">Scan</button></div>
+      <p id="net-scaninfo" class="muted small"></p>
+      <ul id="net-list" class="list"></ul>
+      <button id="net-other" class="ghost">Other network…</button>
+      <div class="card-h"><h3>Hotspot</h3><button id="net-hs-toggle" class="ghost">Start hotspot</button></div>
+      <dl id="net-hs" class="stats"></dl>
+      <div class="btnrow">
+        <button id="net-reveal" class="ghost">Show password &amp; QR</button>
+        <button id="net-hs-name" class="ghost">Change name</button>
+        <button id="net-hs-pass" class="ghost">Change password</button>
+      </div>
+      <div id="net-qr" class="qrpair" hidden></div>
+    </div>
     <div class="card">
       <h2>LYRA Connect</h2>
       <p class="muted small">Device ID</p>
@@ -91,16 +114,26 @@
 
 <div class="mini" id="mini" hidden>
   <div class="mini-t"><b id="mini-title"></b><span id="mini-sub" class="muted"></span></div>
-  <button class="icon" id="mini-play" aria-label="Play/Pause">▶</button>
+  <button class="icon" id="mini-play" aria-label="Play/Pause" data-icon="play"></button>
 </div>
 <nav class="tabs">
-  <a href="#now" data-v="now">Now</a>
-  <a href="#library" data-v="library">Library</a>
-  <a href="#playlists" data-v="playlists">Playlists</a>
-  <a href="#bt" data-v="bt">Speakers</a>
-  <a href="#device" data-v="device">Device</a>
+  <a href="#now" data-v="now"><span data-icon="play"></span>Now</a>
+  <a href="#library" data-v="library"><span data-icon="library"></span>Library</a>
+  <a href="#playlists" data-v="playlists"><span data-icon="list-music"></span>Playlists</a>
+  <a href="#bt" data-v="bt"><span data-icon="speaker"></span>Speakers</a>
+  <a href="#device" data-v="device"><span data-icon="settings"></span>Device</a>
 </nav>
+<dialog id="dlg" class="dlg">
+  <form method="dialog" id="dlg-form">
+    <h2 id="dlg-title"></h2>
+    <p id="dlg-text" class="muted small"></p>
+    <div id="dlg-fields"></div>
+    <p id="dlg-err" class="bad small"></p>
+    <div class="btnrow end"><button value="cancel" class="ghost" formnovalidate>Cancel</button><button value="ok" id="dlg-ok" class="primary">OK</button></div>
+  </form>
+</dialog>
 <div id="toast" class="toast" hidden></div>
+<script src="icons.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

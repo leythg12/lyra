@@ -153,6 +153,18 @@ class LocalApi:
     def playlist(self, playlist_id: str) -> dict:
         return self.get("/api/playlists/" + urllib.parse.quote(playlist_id, safe=""))
 
+    # ---- network (lyra-net owns Wi-Fi/hotspot; lyra-core proxies it) -----------------------
+    def network(self) -> dict:
+        return self.get("/api/network")
+
+    def network_action(self, action: str, timeout: float = 30, **body: Any) -> dict:
+        """action: scan | connect | forget | mode | radio"""
+        return self.post("/api/network/" + action, body, timeout=timeout)
+
+    def hotspot_action(self, action: str, timeout: float = 45, **body: Any) -> dict:
+        """action: start | stop | config | reveal"""
+        return self.post("/api/network/hotspot/" + action, body, timeout=timeout)
+
     # ---- bluetooth (lyra-core owns BlueZ; see lyra.screen.bluetooth) ----------------------
     def bt_devices(self) -> dict:
         return self.get("/api/bluetooth/devices")

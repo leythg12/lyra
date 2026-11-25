@@ -135,98 +135,6 @@ class ScreenClientTests(ApiTestBase):
         self.assertIn("pairing mode", res.error)
 
 
-# ---- wifi (nmcli) -------------------------------------------------------------------------------
-class FakeNmcli:
-    def __init__(self):
-        self.calls: list[list[str]] = []
-        self.radio = "enabled"
-        self.fail_connect: str | None = None
-
-    def __call__(self, argv, timeout):
-        args = list(argv[1:])
-        self.calls.append(args)
-        out, rc, err = "", 0, ""
-        joined = " ".join(args)
-        if args[:3] == ["-t", "radio", "wifi"]:
-            out = self.radio + "\n"
-        elif "device status" in joined:
-            out = "wlan0:wifi:connected:Home\\:Net\neth0:ethernet:unavailable:\nlo:loopback:connected (externally):lo\n"
-        elif "device wifi list" in joined:
-            out = ("*:Home\\:Net:82:WPA2\n :Home\\:Net:40:WPA2\n :Cafe:55:\n :Neighbour:30:WPA1 WPA2\n"
-                   " ::20:WPA2\n")
-        elif "connection show" in joined and "802-11-wireless.ssid" in joined:
-            out = {"11111111-1111-1111-1111-111111111111": "Home:Net\n",
-                   "22222222-2222-2222-2222-222222222222": "Office\n"}[args[-1]]
-        elif "connection show" in joined:
-            out = ("Home:11111111-1111-1111-1111-111111111111:802-11-wireless\n"
-                   "Office:22222222-2222-2222-2222-222222222222:802-11-wireless\n"
-                   "Wired:33333333-3333-3333-3333-333333333333:802-3-ethernet\n")
-        elif "IP4.ADDRESS" in joined:
-            out = "192.168.1.42/24\n"
-        elif "wifi connect" in joined or "connection up" in joined:
-            if self.fail_connect:
-                rc, err = 4, self.fail_connect
-        return subprocess.CompletedProcess(argv, rc, out, err)
-
-
-class WifiTests(unittest.TestCase):
-    def setUp(self):
-        self.nm = FakeNmcli()
-        self.w = wifi.WifiManager(runner=self.nm, nmcli="nmcli")
-
-    def test_split_terse(self):
-        self.assertEqual(wifi.split_terse(r"*:My\:SSID:70:WPA2"), ["*", "My:SSID", "70", "WPA2"])
-        self.assertEqual(wifi.split_terse(r"a\\b:c"), ["a\\b", "c"])
-
-    def test_status(self):
-        st = self.w.status()
-        self.assertEqual((st.radio_on, st.device, st.state, st.ssid, st.signal, st.ip),
-                         (True, "wlan0", "connected", "Home:Net", 82, "192.168.1.42"))
-
-    def test_scan_dedupes_and_marks_saved(self):
-        nets = self.w.scan()
-        self.assertEqual([n.ssid for n in nets], ["Home:Net", "Cafe", "Neighbour"])   # hidden SSID dropped
-        home, cafe, _ = nets
-        self.assertTrue(home.in_use and home.saved and home.secured)
-        self.assertEqual(home.uuid, "11111111-1111-1111-1111-111111111111")
-        self.assertFalse(cafe.secured)
-        self.assertEqual((home.bars, cafe.bars), (4, 3))
-        self.assertIn(["device", "wifi", "rescan"], self.nm.calls)
-
-    def test_connect_new_and_saved(self):
-        self.w.connect("Neighbour", "correct horse")
-        new = self.nm.calls[-1]
-        self.assertEqual(new[:6], ["--wait", "45", "device", "wifi", "connect", "Neighbour"])
-        self.assertEqual(new[6:], ["password", "correct horse", "ifname", "wlan0"])
-        self.w.connect("Home:Net", uuid="11111111-1111-1111-1111-111111111111")
-        self.assertEqual(self.nm.calls[-1][2:], ["connection", "up", "uuid", "11111111-1111-1111-1111-111111111111"])
-
-    def test_validation_and_friendly_errors(self):
-        for bad in ("short", "x" * 64, "pässwörd!"):
-            with self.subTest(psk=bad), self.assertRaises(wifi.WifiError):
-                self.w.connect("Net", bad)
-        with self.assertRaises(wifi.WifiError):
-            self.w.connect("x" * 33, "longenough")
-        with self.assertRaises(wifi.WifiError):
-            self.w.forget("not-a-uuid; rm -rf /")
-        self.nm.fail_connect = "Error: Connection activation failed: Secrets were required, but not provided."
-        with self.assertRaises(wifi.WifiError) as cm:
-            self.w.connect("Neighbour", "wrongpassword")
-        self.assertEqual(str(cm.exception), "Wrong password")
-
-    def test_radio_and_forget(self):
-        self.w.set_radio(False)
-        self.assertEqual(self.nm.calls[-1], ["radio", "wifi", "off"])
-        self.w.forget("22222222-2222-2222-2222-222222222222")
-        self.assertEqual(self.nm.calls[-1], ["connection", "delete", "uuid", "22222222-2222-2222-2222-222222222222"])
-
-    def test_nmcli_missing(self):
-        def missing(argv, timeout):
-            raise FileNotFoundError(argv[0])
-        st = wifi.WifiManager(runner=missing).status()
-        self.assertFalse(st.available)
-
-
 # ---- touch --------------------------------------------------------------------------------------
 class TouchTests(unittest.TestCase):
     TARGETS = [(32, 32), (448, 32), (448, 288), (32, 288)]
@@ -372,9 +280,14 @@ class UiTests(ApiTestBase):
         os.environ["SDL_AUDIODRIVER"] = "dummy"
         super().setUp()
         from lyra.screen.ui import App
-        self.nm = FakeNmcli()
+        from tests.test_net import Clock, FakeNM, InProcNet
+        from lyra.net.controller import NetController, Store
+        self.net_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.net_tmp.cleanup)
+        self.nm = FakeNM(Clock())
+        self.netctl = NetController(self.nm, Store(Path(self.net_tmp.name)), clock=self.nm.clock, threaded=False)
+        self.api.net = InProcNet(self.netctl)              # lyra-core -> lyra-net (in process)
         self.app = App(LocalApi(f"http://127.0.0.1:{self.server.port}"), display.NullWriter(),
-                       wifi=wifi.WifiManager(runner=self.nm, nmcli="nmcli"),
                        calibration=Calibration.default(), systemctl=self._systemctl)
         self.systemctl_calls: list[list[str]] = []
         self.app.start_poller()
@@ -459,26 +372,58 @@ class UiTests(ApiTestBase):
         self.wait(lambda: lib.stack[-1].list.rows)
         self.assertEqual([r.title for r in lib.stack[-1].list.rows], ["Song 2"])
 
-    def test_wifi_connect_flow_uses_password_keyboard(self):
-        from lyra.screen.ui import Keyboard, Progress
+    def _close_dialog_ok(self):
+        from lyra.screen.ui import Dialog
+        dlg = self.app.overlays[-1]
+        self.assertIsInstance(dlg, Dialog)
+        label, cb, _style = dlg.buttons[-1]
+        self.app.close_overlay(dlg, cb)
+
+    def test_wifi_join_from_hotspot_wrong_password_falls_back(self):
+        from lyra.screen.ui import Keyboard, NetworksPage, Progress
+        self.netctl.start_hotspot()                          # LYRA is in hotspot mode
+        self.nm.visible["Home"] = (80, "rightpassword")
         st = self.app.screens["settings"]
         self.app.goto("settings")
         st.set_tab("wifi")
-        st.wifi_scan()
-        self.wait(lambda: st.wifi_list.rows)
-        neighbour = next(r for r in st.wifi_list.rows if r.title == "Neighbour")
-        st._wifi_tap(neighbour)
+        self.wait(lambda: st.net and st.net.get("state") == "hotspot")
+        self.tap(120, 22 + 44 + 108 + 22)                    # "Networks" button
+        page = self.app.overlays[-1]
+        self.assertIsInstance(page, NetworksPage)
+        self.wait(lambda: not page.scanning)
+        self.assertIn("last scan", page.scan_info)          # AP mode: cached scan, no radio change
+        page.tap(page.list.rows[0])                          # "Other network…" (manual SSID)
         kb = self.app.overlays[-1]
         self.assertIsInstance(kb, Keyboard)
-        self.assertTrue(kb.masked)
-        kb.text = "correct horse"
-        self.app.close_overlay(kb, lambda: kb.on_done(kb.text))
+        self.app.close_overlay(kb, lambda: kb.on_done("Home"))
+        pw = self.app.overlays[-1]
+        self.assertTrue(pw.masked)
+        self.app.close_overlay(pw, lambda: pw.on_done("wrongpassword"))
         prog = self.app.overlays[-1]
         self.assertIsInstance(prog, Progress)
-        self.wait(lambda: prog.done)
-        self.assertTrue(prog.ok)
-        self.assertIn(["--wait", "45", "device", "wifi", "connect", "Neighbour", "password", "correct horse",
-                       "ifname", "wlan0"], self.nm.calls)
+        self.wait(lambda: prog.done, timeout=15)
+        self.assertFalse(prog.ok)
+        self.assertIn("Wrong password", prog.detail)
+        self.assertIn("hotspot is back", prog.detail)
+        self.assertTrue(self.nm.hotspot)
+        self.assertEqual(self.app.network_icon()[0], "radio-tower")
+
+    def test_wifi_mode_and_hotspot_qr(self):
+        from lyra.screen.ui import HotspotPage, QrOverlay
+        st = self.app.screens["settings"]
+        self.app.goto("settings")
+        st.set_tab("wifi")
+        self.wait(lambda: st.net is not None)
+        st.set_mode("hotspot")
+        self.wait(lambda: self.nm.hotspot)
+        self.app.overlays.clear()
+        self.app.push_overlay(HotspotPage(st))
+        page = self.app.overlays[-1]
+        self.wait(lambda: page.info is not None)
+        self.assertEqual(page.info["ssid"], self.netctl.creds["ssid"])
+        page.show_qr()
+        self.assertIsInstance(self.app.overlays[-1], QrOverlay)
+        self.app.render()                                    # QR codes draw without error
 
     def test_bluetooth_pair_flow_shows_three_steps(self):
         from lyra.screen.ui import Progress
@@ -508,7 +453,7 @@ class UiTests(ApiTestBase):
     def test_splash_when_core_unreachable(self):
         from lyra.screen.ui import App
         app = App(LocalApi("http://127.0.0.1:9", timeout=0.5), display.NullWriter(),
-                  wifi=wifi.WifiManager(runner=self.nm, nmcli="nmcli"), calibration=Calibration.default())
+                  calibration=Calibration.default())
         app.start_poller()
         time.sleep(1.0)
         self.assertFalse(app.connected)

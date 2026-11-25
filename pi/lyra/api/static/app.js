@@ -5,6 +5,10 @@
   let pin = null;
   try { pin = localStorage.getItem("lyra.pin"); } catch (e) { /* storage blocked */ }
   let status = null, seeking = false, volDrag = false, lastStatusAt = 0;
+  // Icons: Lucide inline SVG (icons.js, bundled locally - works with no internet).
+  const ic = (name, label) => window.lyraIcon(name, label);
+  function setIcon(node, name) { if (node.dataset.icon === name && node.firstChild) return; node.dataset.icon = name; node.replaceChildren(ic(name)); }
+  document.querySelectorAll("[data-icon]").forEach((n) => n.prepend(ic(n.dataset.icon)));
 
   function el(tag, props, ...kids) {
     const n = document.createElement(tag);
@@ -65,7 +69,7 @@
   const artCache = new Map();
   function artInto(box, url) {
     box.textContent = "";
-    box.append(el("div", { class: "art-ph", text: "♪" }));
+    box.append(el("div", { class: "art-ph" }, ic("music")));
     if (!url) return;
     const put = (src) => { if (!src) return; box.textContent = ""; box.append(el("img", { src, alt: "" })); };
     if (artCache.has(url)) return put(artCache.get(url));
@@ -89,7 +93,7 @@
     if (cur === "library" && !libLoaded) loadLib(true);
     if (cur === "playlists") loadPlaylists();
     if (cur === "bt") loadBt();
-    if (cur === "device") renderDevice();
+    if (cur === "device") { renderDevice(); renderNet(); }
   }
   window.addEventListener("hashchange", route);
 
@@ -99,7 +103,7 @@
       status = await api("GET", "/api/status");
       lastStatusAt = Date.now();
       $("conn").classList.remove("off");
-      renderNow(); if (!$("v-device").hidden) renderDevice();
+      renderNow(); renderIndicators(); if (!$("v-device").hidden) { renderDevice(); renderNet(); }
       if (!$("v-bt").hidden) renderOutput();
     } catch (e) { $("conn").classList.add("off"); }
   }
@@ -120,7 +124,8 @@
     const art = trackArt(t);
     if (art !== lastArt) { lastArt = art; artInto($("np-art"), art); }
     const playing = p.state === "playing";
-    $("b-play").textContent = playing ? "❚❚" : "▶"; $("mini-play").textContent = playing ? "❚❚" : "▶";
+    setIcon($("b-play"), playing ? "pause" : "play"); setIcon($("mini-play"), playing ? "pause" : "play");
+    setIcon($("b-repeat"), p.repeat === "one" ? "repeat-1" : "repeat");
     $("b-shuffle").classList.toggle("on", p.shuffle);
     $("b-repeat").classList.toggle("on", p.repeat !== "off"); $("b-repeat").classList.toggle("one", p.repeat === "one");
     if (!seeking) {
@@ -133,7 +138,7 @@
     if (!p.sleep_timer_ends_at) $("np-sleep").value = "0";
     const notes = [];
     if (p.sleep_timer_ends_at) notes.push("Sleep at " + new Date(p.sleep_timer_ends_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
-    if (status.audio.output === "bluetooth" && status.audio.bluetooth) notes.push("🔊 " + status.audio.bluetooth.name);
+    if (status.audio.output === "bluetooth" && status.audio.bluetooth) notes.push("Bluetooth: " + status.audio.bluetooth.name);
     if (!p.mpd_connected) notes.push("Player service is starting…");
     if (p.queue_length) notes.push((p.queue_index + 1) + " of " + p.queue_length);
     $("np-note").textContent = notes.join(" · ");
@@ -167,11 +172,12 @@
   const playCtx = (body) => act(async () => { await api("POST", "/api/player/play", body); await poll(); location.hash = "#now"; });
 
   function trackRow(t, ctx, idx) {
-    const fav = el("button", { class: "fav" + (t.favorite ? " on" : ""), "aria-label": "Favorite", text: t.favorite ? "♥" : "♡" });
+    const fav = el("button", { class: "fav" + (t.favorite ? " on" : ""), "aria-label": t.favorite ? "Remove from favorites" : "Add to favorites" }, ic("heart"));
     fav.onclick = act(async (ev) => {
       ev.stopPropagation();
       await api(t.favorite ? "DELETE" : "POST", "/api/favorites/" + encodeURIComponent(t.id));
-      t.favorite = !t.favorite; fav.textContent = t.favorite ? "♥" : "♡"; fav.classList.toggle("on", t.favorite);
+      t.favorite = !t.favorite; fav.classList.toggle("on", t.favorite);
+      fav.setAttribute("aria-label", t.favorite ? "Remove from favorites" : "Add to favorites");
     });
     const th = el("div", { class: "th" });
     artInto(th, trackArt(t));
@@ -187,7 +193,7 @@
     const c = $("lib-crumb"); c.textContent = "";
     if (!text) { c.hidden = true; return; }
     c.hidden = false;
-    c.append(el("button", { class: "ghost", text: "‹ Back", onclick: back }), el("b", { text }),
+    c.append(el("button", { class: "ghost", onclick: back }, ic("chevron-left"), "Back"), el("b", { text }),
       el("button", { class: "primary", text: "Play", onclick: playCtx({ context: libFilter.context }) }));
   }
 
@@ -215,7 +221,7 @@
       } else if (libKind === "artists") {
         const r = await api("GET", "/api/artists");
         r.items.filter((a) => !q || a.artist.toLowerCase().includes(q.toLowerCase())).forEach((a) => list.append(
-          el("li", { onclick: () => openFilter("artist", a.artist) }, el("div", { class: "th", text: "♫" }),
+          el("li", { onclick: () => openFilter("artist", a.artist) }, el("div", { class: "th" }, ic("mic-vocal")),
             el("div", { class: "tx" }, el("b", { text: a.artist }), el("span", { text: a.track_count + " songs" })))));
       } else if (libKind === "albums") {
         const r = await api("GET", "/api/albums");
@@ -228,7 +234,7 @@
       } else {
         const r = await api("GET", "/api/favorites");
         r.items.forEach((t, i) => list.append(trackRow(t, { context: "favorites", track: true }, i)));
-        if (!r.items.length) list.append(el("li", { class: "dim", text: "No favorites yet — tap ♡ on a song." }));
+        if (!r.items.length) list.append(el("li", { class: "dim", text: "No favorites yet - tap the heart on a song." }));
       }
     } catch (e) { toast(e.message); }
   }
@@ -254,7 +260,7 @@
     try {
       const r = await api("GET", "/api/playlists");
       if (!r.items.length) list.append(el("li", { class: "dim", text: "No playlists yet. Create them in LYRA Web — they sync here automatically." }));
-      r.items.forEach((p) => list.append(el("li", { onclick: () => openPlaylist(p.id) }, el("div", { class: "th", text: "≡" }),
+      r.items.forEach((p) => list.append(el("li", { onclick: () => openPlaylist(p.id) }, el("div", { class: "th" }, ic("list-music")),
         el("div", { class: "tx" }, el("b", { text: p.name }), el("span", { text: p.available_count + " of " + p.track_count + " songs available" + (p.source === "local" ? " · on this device" : "") })))));
     } catch (e) { toast(e.message); }
   }
@@ -263,7 +269,7 @@
     try {
       const p = await api("GET", "/api/playlists/" + encodeURIComponent(id));
       list.textContent = ""; head.textContent = ""; head.hidden = false;
-      head.append(el("button", { class: "ghost", text: "‹ Back", onclick: loadPlaylists }), el("b", { text: p.name }),
+      head.append(el("button", { class: "ghost", onclick: loadPlaylists }, ic("chevron-left"), "Back"), el("b", { text: p.name }),
         el("button", { class: "primary", text: "Play", onclick: playCtx({ context: "playlist:" + p.id }) }),
         el("button", { class: "ghost", text: "Shuffle", onclick: playCtx({ context: "playlist:" + p.id, shuffle: true }) }));
       p.tracks.forEach((t, i) => list.append(trackRow(t, { context: "playlist:" + p.id }, i)));
@@ -291,13 +297,13 @@
       r.items.forEach((d) => {
         const btns = el("div", {});
         const b = (label, path, cls) => el("button", { class: cls || "ghost", text: label, onclick: act(async (ev) => {
-          ev.stopPropagation(); ev.target.disabled = true; ev.target.textContent = "…";
+          ev.stopPropagation(); const btn = ev.currentTarget; btn.disabled = true; btn.replaceChildren(ic("loader-circle"));
           try { await api("POST", "/api/bluetooth/" + path, { address: d.address }); } finally { await poll(); loadBt(); }
         }) });
         if (d.connected) btns.append(b("Disconnect", "disconnect"));
         else btns.append(d.paired ? b("Connect", "connect", "primary") : b("Pair", "pair", "primary"));
         if (d.paired) btns.append(" ", b("Forget", "forget"));
-        list.append(el("li", {}, el("div", { class: "th", text: "🔊" }),
+        list.append(el("li", {}, el("div", { class: "th" + (d.connected ? " on" : "") }, ic(d.connected ? "bluetooth-connected" : "speaker")),
           el("div", { class: "tx" }, el("b", { text: d.name }), el("span", { text: [d.connected ? "connected" : d.paired ? "paired" : "available", d.preferred ? "preferred" : null, d.rssi != null ? d.rssi + " dBm" : null].filter(Boolean).join(" · ") })), btns));
       });
       clearTimeout(btTimer);
@@ -322,7 +328,7 @@
         const qr = el("div", { class: "qr" }); artInto(qr, "/api/device/qr.svg?c=" + encodeURIComponent(d.claim_code));
         box.append(el("p", {}, el("span", { class: "badge acc", text: "Awaiting registration" })),
           el("div", { class: "claim" }, qr, el("div", {}, el("p", { class: "muted small", text: "Claim code" }), el("div", { class: "code", text: d.claim_code }),
-            el("p", { class: "muted small", text: "Scan the QR code or enter the code in LYRA Web → Devices." }))));
+            el("p", { class: "muted small", text: "Scan the QR code or enter the code in LYRA Web, Devices." }))));
       } else box.append(el("p", {}, el("span", { class: "badge", text: "Awaiting registration" }), " " + (d.cloud_online ? "Requesting a claim code…" : "Connect LYRA to the internet to link it to your account. Playback works offline.")));
     }
     const stats = $("dv-stats"); stats.textContent = "";
@@ -340,10 +346,171 @@
   }
   $("dv-diag").onclick = act(async () => {
     const r = await api("GET", "/api/diagnostics"), list = $("dv-checks"); list.textContent = "";
-    r.checks.forEach((c) => list.append(el("li", {}, el("span", { class: c.ok ? "ok" : "bad", text: c.ok ? "✓" : "✕" }),
+    r.checks.forEach((c) => list.append(el("li", {}, el("span", { class: c.ok ? "ok" : "bad" }, ic(c.ok ? "circle-check" : "circle-x", c.ok ? "OK" : "Problem")),
       el("div", { class: "tx" }, el("b", { text: c.name }), el("span", { text: c.detail })))));
   });
   $("dv-rescan").onclick = act(async () => { const r = await api("POST", "/api/library/rescan"); $("dv-lib").textContent = "Added " + r.added + ", removed " + r.removed + "."; libLoaded = false; });
+
+  // ---- header indicators: network (wifi strength / hotspot) and cloud sync ---------------------
+  const wifiIcon = (sig) => !sig ? "wifi-zero" : sig >= 75 ? "wifi" : sig >= 55 ? "wifi-high" : "wifi-low";
+  function renderIndicators() {
+    if (!status) return;
+    const n = status.network, ind = $("net-ind");
+    let name = "wifi-off", label = "No network";
+    if (n && n.state === "hotspot") { name = "radio-tower"; label = "Hotspot " + ((n.hotspot && n.hotspot.ssid) || "on"); }
+    else if (n && n.state === "client") { name = wifiIcon(n.signal); label = "Wi-Fi " + (n.ssid || ""); }
+    setIcon(ind, name); ind.title = label; ind.setAttribute("aria-label", label);
+    ind.classList.toggle("on", !!n && (n.state === "hotspot" || n.state === "client"));
+    const c = $("cloud-ind"), d = status.device || {};
+    const off = d.claimed && !d.cloud_online;
+    c.hidden = !d.claimed;
+    if (d.claimed) { setIcon(c, off ? "cloud-off" : "cloud"); c.title = off ? "Offline: sync resumes automatically" : "Cloud sync online"; }
+  }
+
+  // ---- small form dialog (no window.prompt: passwords need a real password field) ----------
+  function ask(opts) {
+    const dlg = $("dlg");
+    $("dlg-title").textContent = opts.title; $("dlg-text").textContent = opts.text || "";
+    $("dlg-err").textContent = ""; $("dlg-ok").textContent = opts.ok || "OK";
+    const box = $("dlg-fields"); box.textContent = "";
+    const inputs = {};
+    (opts.fields || []).forEach((f) => {
+      const inp = el("input", { type: f.type || "text", name: f.name, autocomplete: "off", spellcheck: "false" });
+      if (f.value) inp.value = f.value;
+      if (f.max) inp.maxLength = f.max;
+      inputs[f.name] = inp;
+      box.append(el("label", { class: "fld" }, el("span", { class: "muted small", text: f.label }), inp));
+    });
+    return new Promise((resolve) => {
+      const done = () => {
+        if (dlg.returnValue !== "ok") return resolve(null);
+        const v = {}; for (const k in inputs) v[k] = inputs[k].value;
+        const err = opts.validate ? opts.validate(v) : null;
+        if (err) { $("dlg-err").textContent = err; dlg.showModal(); dlg.addEventListener("close", done, { once: true }); return; }
+        resolve(v);
+      };
+      dlg.addEventListener("close", done, { once: true });
+      dlg.returnValue = ""; dlg.showModal();
+      const first = Object.values(inputs)[0]; if (first) first.focus();
+    });
+  }
+  const pskErr = (v) => (v.length && (v.length < 8 || v.length > 63)) ? "Wi-Fi passwords have 8 to 63 characters." : null;
+
+  // ---- Wi-Fi & hotspot (lyra-net through /api/network) ------------------------------------
+  let net = null, netScan = null;
+  const viaHotspot = () => location.hostname === "10.42.0.1" || !!(net && net.state === "hotspot");
+  async function loadNet() { net = await api("GET", "/api/network"); renderNet(); }
+  function renderNet() {
+    const n = net || (status && status.network);
+    const st = $("net-status"); st.textContent = "";
+    if (!n || n.available === false) {
+      st.append(el("div", { class: "th" }, ic("wifi-off")), el("div", { class: "tx" }, el("b", { text: "Network service unavailable" }),
+        el("span", { text: (n && n.error) || "Starting…" })));
+      return;
+    }
+    const hs = n.hotspot || {};
+    let icn = "wifi-off", title = "Not connected", sub = n.hotspot_fallback_in_s ? "Hotspot starts in " + n.hotspot_fallback_in_s + " s if no network connects" : "";
+    if (n.state === "hotspot") { icn = "radio-tower"; title = "Hotspot " + hs.ssid; sub = (hs.clients != null ? hs.clients + " connected · " : "") + "http://10.42.0.1"; }
+    else if (n.state === "client") { icn = wifiIcon(n.signal); title = "Connected to " + (n.ssid || "Wi-Fi"); sub = "Signal " + (n.signal || "?") + "% · IP " + (n.ip || "–"); }
+    else if (n.state === "connecting") { icn = "loader-circle"; title = "Connecting to " + ((n.joining && n.joining.ssid) || "Wi-Fi") + "…"; }
+    else if (n.state === "off") { title = "Wi-Fi is off"; sub = "Music keeps playing offline"; }
+    st.append(el("div", { class: "th" + (n.state === "hotspot" || n.state === "client" ? " on" : "") }, ic(icn)),
+      el("div", { class: "tx" }, el("b", { text: title }), el("span", { text: sub })));
+    const lj = n.last_join;
+    if (lj && !lj.ok && !n.joining) st.append(el("p", { class: "warn small" }, ic("triangle-alert"),
+      " Could not join " + lj.ssid + ": " + (lj.error || "failed") + (lj.fell_back_to_hotspot ? " - LYRA's hotspot is back on." : "")));
+    $("net-mode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.m === n.mode));
+    $("net-mode-note").textContent = { auto: "Uses your Wi-Fi. If none is available for a while, LYRA starts its own hotspot.",
+      client: "Never starts the hotspot by itself.", hotspot: "LYRA always runs its own Wi-Fi (car, travel, offline)." }[n.mode] || "";
+    const tg = $("net-hs-toggle"); tg.textContent = hs.active ? "Stop hotspot" : "Start hotspot";
+    const dl = $("net-hs"); dl.textContent = "";
+    const row = (k, v) => dl.append(el("dt", { text: k }), el("dd", { text: v }));
+    row("Name", hs.ssid || "–"); row("Address", "http://" + (hs.ip || "10.42.0.1") + "  ·  http://lyra.local");
+    row("Status", hs.active ? "On" + (hs.clients != null ? " · " + hs.clients + " device(s)" : "") : "Off");
+  }
+  function renderScan() {
+    const list = $("net-list"); list.textContent = "";
+    if (!netScan) return;
+    const when = netScan.at ? new Date(netScan.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "never";
+    $("net-scaninfo").textContent = netScan.cached ? (netScan.reason || "Showing the last scan") + " (" + when + "). Use Other network to type a name." : "Scanned " + when;
+    (netScan.networks || []).forEach((w) => {
+      const btns = el("div", {});
+      if (w.saved && !w.in_use) btns.append(el("button", { class: "ghost", "aria-label": "Forget " + w.ssid, onclick: act(async (ev) => {
+        ev.stopPropagation();
+        if (!confirm("Forget " + w.ssid + "?")) return;
+        await api("POST", "/api/network/forget", { uuid: w.uuid }); toast("Forgot " + w.ssid); scanNet();
+      }) }, ic("trash-2")));
+      const li = el("li", { class: w.in_use ? "cur" : "" }, el("div", { class: "th" }, ic(wifiIcon(w.signal))),
+        el("div", { class: "tx" }, el("b", { text: w.ssid }), el("span", { text: [w.in_use ? "connected" : null, w.saved ? "saved" : null, w.secured ? "secured" : "open", w.signal + "%"].filter(Boolean).join(" · ") })), btns);
+      if (!w.in_use) li.onclick = () => joinNet(w);
+      list.append(li);
+    });
+  }
+  const scanNet = act(async () => {
+    $("net-scaninfo").textContent = "Scanning…";
+    netScan = await api("POST", "/api/network/scan"); renderScan();
+  });
+  async function joinNet(w, preset) {
+    let password = preset || null;
+    if (preset == null && !w.saved && w.secured) {
+      const v = await ask({ title: "Join " + w.ssid, fields: [{ name: "p", label: "Password", type: "password", max: 63 }],
+        validate: (x) => x.p ? pskErr(x.p) : "Enter the Wi-Fi password.", ok: "Join" });
+      if (!v) return;
+      password = v.p;
+    }
+    if (viaHotspot() && !confirm("Joining " + w.ssid + " turns LYRA's hotspot off, so this phone will be disconnected.\n\n" +
+        "If it does not connect within about a minute, the hotspot comes back - rejoin it and open http://10.42.0.1 to see the result.")) return;
+    const body = w.saved && w.uuid ? { uuid: w.uuid } : { ssid: w.ssid };
+    if (password) body.password = password;
+    try {
+      const r = await api("POST", "/api/network/connect", body);
+      toast(r.drops_connection ? "Connecting to " + w.ssid + "… this page will lose its connection." : "Connecting to " + w.ssid + "…");
+      const until = Date.now() + 90000;
+      const tick = async () => {
+        try { await loadNet(); } catch (e) { /* disconnected while switching */ }
+        if (net && net.joining && Date.now() < until) return setTimeout(tick, 2000);
+        if (net && net.last_join) toast(net.last_join.ok ? "Connected to " + net.last_join.ssid : "Could not join " + net.last_join.ssid + ": " + net.last_join.error);
+      };
+      setTimeout(tick, 2000);
+    } catch (e) { toast(e.message); }
+  }
+  $("net-scan").onclick = scanNet;
+  $("net-other").onclick = act(async () => {
+    const v = await ask({ title: "Join another network", text: "For hidden networks or when the hotspot is on (no scanning in hotspot mode).",
+      fields: [{ name: "s", label: "Network name (SSID)", max: 32 }, { name: "p", label: "Password (empty for open networks)", type: "password", max: 63 }],
+      validate: (x) => !x.s.trim() ? "Enter the network name." : pskErr(x.p), ok: "Join" });
+    if (v) joinNet({ ssid: v.s.trim(), secured: !!v.p, saved: false }, v.p || "").catch(() => {});
+  });
+  $("net-mode").addEventListener("click", act(async (e) => {
+    const b = e.target.closest("button"); if (!b || (net && net.mode === b.dataset.m)) return;
+    if (b.dataset.m === "client" && viaHotspot() && !confirm("Switching to Wi-Fi only turns the hotspot off and disconnects this phone. Continue?")) return;
+    net = await api("POST", "/api/network/mode", { mode: b.dataset.m }); renderNet();
+  }));
+  $("net-hs-toggle").onclick = act(async () => {
+    const on = net && net.hotspot && net.hotspot.active;
+    if (on && viaHotspot() && !confirm("Stopping the hotspot disconnects this phone. Continue?")) return;
+    net = await api("POST", "/api/network/hotspot/" + (on ? "stop" : "start")); renderNet();
+  });
+  const svgNode = (text) => document.importNode(new DOMParser().parseFromString(text, "image/svg+xml").documentElement, true);
+  $("net-reveal").onclick = act(async () => {
+    const r = await api("POST", "/api/network/hotspot/reveal"), box = $("net-qr");
+    box.textContent = ""; box.hidden = false;
+    box.append(el("figure", {}, svgNode(r.qr_wifi_svg), el("figcaption", {}, el("b", { text: "1. Scan to join " + r.ssid }), el("br"), "Password: ", el("code", { text: r.password }))),
+      el("figure", {}, svgNode(r.qr_url_svg), el("figcaption", {}, el("b", { text: "2. Then open LYRA" }), el("br"), r.urls[0] + " or http://lyra.local")));
+  });
+  const hsConfig = (body) => act(async () => { net = await api("POST", "/api/network/hotspot/config", body); renderNet(); toast("Hotspot updated - devices must rejoin with the new settings."); })();
+  $("net-hs-name").onclick = act(async () => {
+    const v = await ask({ title: "Hotspot name", fields: [{ name: "s", label: "Name (SSID)", value: net && net.hotspot ? net.hotspot.ssid : "", max: 32 }],
+      validate: (x) => x.s.trim() ? null : "Enter a name.", ok: "Save" });
+    if (v) hsConfig({ ssid: v.s.trim() });
+  });
+  $("net-hs-pass").onclick = act(async () => {
+    const v = await ask({ title: "Hotspot password", text: "8 to 63 characters. Devices on the hotspot must rejoin.",
+      fields: [{ name: "p", label: "New password", type: "password", max: 63 }], validate: (x) => x.p ? pskErr(x.p) : "Enter a password.", ok: "Save" });
+    if (v) hsConfig({ password: v.p });
+  });
+  window.addEventListener("hashchange", () => { if (location.hash === "#device") loadNet().catch(() => {}); });
+  if (location.hash === "#device") loadNet().catch(() => {});
 
   poll().then(route);
 })();

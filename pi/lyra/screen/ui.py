@@ -33,8 +33,9 @@ import pygame
 
 from .api_client import PAGE_SIZE, ApiError, LocalApi, Unreachable
 from .bluetooth import BluetoothControl, BtDevice, BtError, BtState, PairResult, SCAN_SECONDS
+from .icons import IconFont, wifi_icon_name
 from .touch import Calibration, Gesture
-from .wifi import Network, WifiError, WifiManager, WifiStatus, local_ip, signal_bars
+from .wifi import NetworkControl, WifiError, local_ip, signal_bars
 
 log = logging.getLogger("lyra.screen.ui")
 
@@ -149,125 +150,88 @@ class Fonts:
         return lines
 
 
-# ---- icons (vector, so they stay crisp and cost no image files) ------------------------------
+# ---- icons: Lucide icon font (lyra.screen.icons), tinted per call, cached per (name,size,colour) --
+_ICON_FONT: IconFont | None = None
+
+
+def icons() -> IconFont:
+    global _ICON_FONT
+    if _ICON_FONT is None:
+        _ICON_FONT = IconFont()
+    return _ICON_FONT
+
+
+def icon(s, name: str, c, center, size: int):
+    """Draw Lucide icon ``name`` centred at ``center``, ``size`` px tall, colour ``c``."""
+    return icons().draw(s, name, center, int(size), tuple(c[:3]))
+
+
 def icon_play(s, c, center, r):
-    x, y = center
-    pygame.draw.polygon(s, c, [(x - r * 0.45, y - r * 0.6), (x - r * 0.45, y + r * 0.6), (x + r * 0.6, y)])
+    icon(s, "play", c, (center[0] + r * 0.08, center[1]), r * 1.5)
 
 
 def icon_pause(s, c, center, r):
-    x, y = center
-    w, h = r * 0.28, r * 1.1
-    pygame.draw.rect(s, c, (x - r * 0.42, y - h / 2, w, h), border_radius=2)
-    pygame.draw.rect(s, c, (x + r * 0.14, y - h / 2, w, h), border_radius=2)
+    icon(s, "pause", c, center, r * 1.5)
 
 
 def icon_skip(s, c, center, r, forward: bool):
-    x, y = center
-    d = 1 if forward else -1
-    h = r * 0.55
-    pygame.draw.polygon(s, c, [(x - d * r * 0.5, y - h), (x - d * r * 0.5, y + h), (x + d * r * 0.25, y)])
-    bx = x + d * r * 0.3
-    pygame.draw.rect(s, c, (min(bx, bx + d * r * 0.16), y - h, r * 0.16, 2 * h))
+    icon(s, "skip-forward" if forward else "skip-back", c, center, r * 1.5)
 
 
 def icon_shuffle(s, c, center, r):
-    x, y = center
-    a, b = r * 0.6, r * 0.35
-    pygame.draw.line(s, c, (x - a, y - b), (x + a, y + b), 3)
-    pygame.draw.line(s, c, (x - a, y + b), (x + a, y - b), 3)
-    for ty in (-b, b):
-        pygame.draw.polygon(s, c, [(x + a + 3, y + ty), (x + a - 5, y + ty - 5), (x + a - 5, y + ty + 5)])
+    icon(s, "shuffle", c, center, r * 2)
 
 
-def icon_repeat(s, c, center, r, one: bool, fonts: Fonts | None = None):
-    x, y = center
-    rect = pygame.Rect(0, 0, r * 1.3, r * 0.9)
-    rect.center = (x, y)
-    pygame.draw.rect(s, c, rect, 3, border_radius=6)
-    pygame.draw.polygon(s, c, [(rect.right + 4, rect.top + 2), (rect.right - 6, rect.top - 4),
-                               (rect.right - 6, rect.top + 8)])
-    if one and fonts:
-        t = fonts.render("1", 12, c, True)
-        s.blit(t, t.get_rect(center=(x, y + 1)))
+def icon_repeat(s, c, center, r, one: bool, fonts: "Fonts | None" = None):
+    icon(s, "repeat-1" if one else "repeat", c, center, r * 1.8)
 
 
 def icon_note(s, c, center, r):
-    x, y = center
-    pygame.draw.circle(s, c, (int(x - r * 0.3), int(y + r * 0.45)), max(2, int(r * 0.28)))
-    pygame.draw.line(s, c, (x - r * 0.05, y + r * 0.45), (x - r * 0.05, y - r * 0.6), 3)
-    pygame.draw.line(s, c, (x - r * 0.05, y - r * 0.6), (x + r * 0.5, y - r * 0.35), 3)
+    icon(s, "music", c, center, r * 2)
 
 
 def icon_list(s, c, center, r):
-    x, y = center
-    for i in (-1, 0, 1):
-        pygame.draw.line(s, c, (x - r * 0.6, y + i * r * 0.45), (x + r * 0.6, y + i * r * 0.45), 3)
+    icon(s, "library", c, center, r * 2)
 
 
 def icon_gear(s, c, center, r):
-    x, y = center
-    for i in range(8):
-        a = i * math.pi / 4
-        pygame.draw.line(s, c, (x + math.cos(a) * r * 0.45, y + math.sin(a) * r * 0.45),
-                         (x + math.cos(a) * r * 0.8, y + math.sin(a) * r * 0.8), 4)
-    pygame.draw.circle(s, c, (int(x), int(y)), int(r * 0.5), 3)
+    icon(s, "settings", c, center, r * 2)
 
 
 def icon_back(s, c, center, r):
-    x, y = center
-    pygame.draw.lines(s, c, False, [(x + r * 0.25, y - r * 0.5), (x - r * 0.25, y), (x + r * 0.25, y + r * 0.5)], 3)
+    icon(s, "chevron-left", c, center, r * 1.8)
 
 
 def icon_search(s, c, center, r):
-    x, y = center
-    pygame.draw.circle(s, c, (int(x - r * 0.15), int(y - r * 0.15)), int(r * 0.42), 3)
-    pygame.draw.line(s, c, (x + r * 0.15, y + r * 0.15), (x + r * 0.55, y + r * 0.55), 4)
+    icon(s, "search", c, center, r * 1.6)
 
 
-def icon_wifi(s, c, origin, bars: int, dim=TEXT3):
-    x, y = origin                                   # bottom-left
-    for i in range(4):
-        h = 4 + i * 3
-        pygame.draw.rect(s, c if i < bars else dim, (x + i * 5, y - h, 3, h))
+def icon_wifi(s, c, center, bars: int, dim=TEXT3):
+    icon(s, wifi_icon_name(bars), c if bars else dim, center, 18)
 
 
 def icon_bt(s, c, center, r):
-    x, y = center
-    t, b = y - r, y + r
-    pygame.draw.lines(s, c, False, [(x - r * 0.5, y - r * 0.45), (x + r * 0.5, y + r * 0.45), (x, b),
-                                    (x, t), (x + r * 0.5, y - r * 0.45), (x - r * 0.5, y + r * 0.45)], 2)
+    icon(s, "bluetooth", c, center, r * 2.2)
 
 
 def icon_lock(s, c, center, r):
-    x, y = center
-    pygame.draw.rect(s, c, (x - r * 0.5, y - r * 0.05, r, r * 0.75), border_radius=2)
-    pygame.draw.arc(s, c, (x - r * 0.35, y - r * 0.6, r * 0.7, r * 0.9), 0, math.pi, 2)
+    icon(s, "lock", c, center, r * 1.8)
 
 
 def icon_check(s, c, center, r):
-    x, y = center
-    pygame.draw.lines(s, c, False, [(x - r * 0.5, y), (x - r * 0.1, y + r * 0.4), (x + r * 0.55, y - r * 0.45)], 3)
+    icon(s, "check", c, center, r * 2)
 
 
 def icon_cross(s, c, center, r):
-    x, y = center
-    pygame.draw.line(s, c, (x - r * 0.4, y - r * 0.4), (x + r * 0.4, y + r * 0.4), 3)
-    pygame.draw.line(s, c, (x - r * 0.4, y + r * 0.4), (x + r * 0.4, y - r * 0.4), 3)
+    icon(s, "x", c, center, r * 2)
 
 
 def icon_speaker(s, c, center, r):
-    x, y = center
-    pygame.draw.polygon(s, c, [(x - r * 0.6, y - r * 0.25), (x - r * 0.25, y - r * 0.25), (x + r * 0.15, y - r * 0.6),
-                               (x + r * 0.15, y + r * 0.6), (x - r * 0.25, y + r * 0.25), (x - r * 0.6, y + r * 0.25)])
-    pygame.draw.arc(s, c, (x - r * 0.1, y - r * 0.5, r * 0.8, r), -math.pi / 3, math.pi / 3, 2)
+    icon(s, "speaker", c, center, r * 2)
 
 
 def icon_headphones(s, c, center, r):
-    x, y = center
-    pygame.draw.arc(s, c, (x - r * 0.7, y - r * 0.7, r * 1.4, r * 1.4), 0, math.pi, 3)
-    pygame.draw.rect(s, c, (x - r * 0.75, y, r * 0.35, r * 0.6), border_radius=2)
-    pygame.draw.rect(s, c, (x + r * 0.4, y, r * 0.35, r * 0.6), border_radius=2)
+    icon(s, "headphones", c, center, r * 2)
 
 
 def spinner(s, c, center, r, t: float):
@@ -419,21 +383,21 @@ class ListView:
             t1 = f.render(f.fit(r.title, 16, max_w, r.kind == "action"), 16, color, r.kind == "action")
             s.blit(t1, t1.get_rect(midleft=(x, rr.centery)))
 
-    def _draw_icon(self, s, icon: str, c, accent: bool) -> None:
+    def _draw_icon(self, s, name: str, c, accent: bool) -> None:
         col = ACCENT if accent else TEXT2
-        if icon == "play":
+        if name == "play":
             pygame.draw.circle(s, ACCENT, c, 14)
-            icon_play(s, BG, (c[0] + 1, c[1]), 11)
-        elif icon == "shuffle":
-            icon_shuffle(s, ACCENT, c, 13)
-        elif icon.startswith("wifi:"):
-            icon_wifi(s, col, (c[0] - 9, c[1] + 8), int(icon[5:]))
-        elif icon == "bt":
-            icon_bt(s, col, c, 10)
-        elif icon == "check":
-            icon_check(s, ACCENT, c, 12)
-        elif icon == "note":
-            icon_note(s, col, c, 12)
+            icon_play(s, BG, c, 11)
+        elif name == "shuffle":
+            icon_shuffle(s, ACCENT, c, 11)
+        elif name.startswith("wifi:"):
+            icon_wifi(s, col, c, int(name[5:]))
+        elif name == "bt":
+            icon_bt(s, col, c, 9)
+        elif name == "note":
+            icon_note(s, col, c, 10)
+        else:
+            icon(s, name, ACCENT if name in ("check", "plus") else col, c, 20)
 
     # callbacks (overridden per list by the owner)
     def on_tap(self, row: Row) -> None:
@@ -614,14 +578,10 @@ class Keyboard(Overlay):
                              rect.inflate(-4, -4), border_radius=7)
             fg = BG if style == "primary" else TEXT
             cx, cy = rect.center
-            if label in ("SHIFT", "CAPS"):       # vector icons: no dependency on font glyph coverage
-                pygame.draw.polygon(s, fg, [(cx, cy - 11), (cx - 11, cy + 1), (cx - 5, cy + 1), (cx - 5, cy + 9),
-                                            (cx + 5, cy + 9), (cx + 5, cy + 1), (cx + 11, cy + 1)],
-                                    0 if label == "CAPS" else 2)
+            if label in ("SHIFT", "CAPS"):       # Lucide icons, never Unicode arrow/erase glyphs
+                icon(s, "arrow-big-up", ACCENT if label == "CAPS" else fg, (cx, cy), 24)
             elif label == "BKSP":
-                pts = [(cx - 14, cy), (cx - 6, cy - 9), (cx + 13, cy - 9), (cx + 13, cy + 9), (cx - 6, cy + 9)]
-                pygame.draw.polygon(s, fg, pts, 2)
-                icon_cross(s, fg, (cx + 3, cy), 9)
+                icon(s, "backspace", fg, (cx, cy), 24)
             else:
                 t = f.render(label, size, fg, style != "secondary")
                 s.blit(t, t.get_rect(center=rect.center))
@@ -788,9 +748,7 @@ class NowPlaying(Screen):
         vp = pygame.Rect(W - 12 - 44, orect.top, 44, 44)
         for r, sign in ((vm, -1), (vp, 1)):
             pygame.draw.rect(s, SURFACE2, r, border_radius=22)
-            pygame.draw.line(s, TEXT, (r.centerx - 8, r.centery), (r.centerx + 8, r.centery), 3)
-            if sign > 0:
-                pygame.draw.line(s, TEXT, (r.centerx, r.centery - 8), (r.centerx, r.centery + 8), 3)
+            icon(s, "plus" if sign > 0 else "minus", TEXT, r.center, 22)
             app.hit(r, on_tap=lambda d=sign: app.step_volume(5 * d), on_long=lambda d=sign: app.step_volume(20 * d))
         vt = f.render(f"{vol}%", 15, TEXT, True)
         mid = (vm.right + vp.left) // 2
@@ -1017,6 +975,254 @@ class Library(Screen):
         return False
 
 
+class Page(Overlay):
+    """Full-screen sub page with a back button (Wi-Fi networks, hotspot, QR)."""
+    title = ""
+
+    def draw(self, app, s):
+        f = app.fonts
+        s.fill(BG)
+        back = pygame.Rect(0, 0, 52, HEADER_H)
+        icon(s, "chevron-left", TEXT, back.center, 26)
+        app.hit(back, on_tap=lambda: app.close_overlay(self))
+        s.blit(f.render(f.fit(self.title, 18, W - 170, True), 18, TEXT, True), (52, 11))
+        pygame.draw.line(s, LINE, (0, HEADER_H), (W, HEADER_H))
+        self.body(app, s, pygame.Rect(0, HEADER_H, W, H - HEADER_H))
+
+    def body(self, app, s, rect: pygame.Rect) -> None:
+        raise NotImplementedError
+
+    def header_button(self, app, s, slot: int, name: str, cb, label: str = "", active: bool = False) -> None:
+        r = pygame.Rect(W - 52 * (slot + 1) - 4, 0, 52, HEADER_H)
+        icon(s, name, ACCENT if active else TEXT, r.center, 22)
+        app.hit(r, on_tap=cb)
+
+
+def draw_qr(s, text: str, rect: pygame.Rect) -> None:
+    """QR code (lyra.qr) on a white card filling ``rect`` (square), with a 2-module quiet zone."""
+    from .. import qr as qrmod
+    code = qrmod.encode(text)
+    n = code.size + 4
+    px = max(1, rect.width // n)
+    side = px * n
+    card = pygame.Rect(0, 0, side, side)
+    card.center = rect.center
+    pygame.draw.rect(s, (255, 255, 255), card, border_radius=4)
+    x0, y0 = card.left + 2 * px, card.top + 2 * px
+    for r, row in enumerate(code.modules):
+        c = 0
+        while c < len(row):
+            if row[c]:
+                start = c
+                while c < len(row) and row[c]:
+                    c += 1
+                pygame.draw.rect(s, (0, 0, 0), (x0 + start * px, y0 + r * px, (c - start) * px, px))
+            else:
+                c += 1
+
+
+class QrOverlay(Page):
+    """Two-step join: scan the Wi-Fi QR, then open LYRA (captive portal usually opens it by itself)."""
+    title = "Join LYRA from your phone"
+
+    def __init__(self, info: dict):
+        self.info = info
+
+    def body(self, app, s, rect):
+        f = app.fonts
+        i = self.info
+        half = W // 2
+        for k, (x, qr_text, step, lines) in enumerate((
+                (0, i["qr_payload"], "1  Scan to join the Wi-Fi",
+                 [i["ssid"], "Password: " + i["password"]]),
+                (half, i["urls"][0], "2  Then open LYRA",
+                 [i["urls"][0].rstrip("/"), "or http://lyra.local"]))):
+            s.blit(f.render(step, 14, ACCENT, True), (x + 14, rect.top + 8))
+            draw_qr(s, qr_text, pygame.Rect(x + (half - 170) // 2, rect.top + 30, 170, 170))
+            for j, line in enumerate(lines):
+                t = f.render(f.fit(line, 14 if j == 0 else 13, half - 16, j == 0), 14 if j == 0 else 13,
+                             TEXT if j == 0 else TEXT2, j == 0)
+                s.blit(t, t.get_rect(midtop=(x + half // 2, rect.top + 208 + j * 20)))
+        pygame.draw.line(s, LINE, (half, rect.top + 10), (half, rect.bottom - 10))
+
+
+class NetworksPage(Page):
+    title = "Wi-Fi networks"
+
+    def __init__(self, settings: "Settings"):
+        self.st = settings
+        self.app = settings.app
+        self.scan_info = "Tap the refresh button to scan"
+        self.scanning = False
+        self.list = ListView(self.app, None, empty="No networks yet - tap refresh to scan")
+        self.list.on_tap = self.tap
+        self.list.on_long = self.long
+        self.scan()
+
+    def animating(self) -> bool:
+        return self.scanning
+
+    def scan(self) -> None:
+        if self.scanning:
+            return
+        self.scanning = True
+        self.scan_info = "Scanning…"
+
+        def done(res: dict):
+            self.scanning = False
+            at = res.get("at")
+            when = time.strftime("%H:%M", time.localtime(_iso_ts(at))) if at else "never"
+            self.scan_info = (f"Hotspot on - last scan {when} (type a name with +)" if res.get("cached")
+                              else f"Scanned {when}")
+            rows = [Row("Other network…", "Type the network name", kind="action", icon="plus", data=None)]
+            for n in res.get("networks", []):
+                sub = ", ".join(x for x in ("Connected" if n.get("in_use") else "", "Saved" if n.get("saved") else "",
+                                            "Secured" if n.get("secured") else "Open") if x)
+                rows.append(Row(n["ssid"], sub, f'{n.get("signal", 0)}%', data=n,
+                                icon=f'wifi:{n.get("bars", 0)}', accent=bool(n.get("in_use"))))
+            self.list.set_rows(rows)
+
+        def fail(e):
+            self.scanning = False
+            self.scan_info = str(e)
+        self.app.task(self.app.wifi.scan, done, fail)
+
+    def body(self, app, s, rect):
+        f = app.fonts
+        self.header_button(app, s, 0, "loader" if self.scanning else "refresh-cw", self.scan)
+        s.blit(f.render(f.fit(self.scan_info, 13, W - 28), 13, TEXT3), (14, rect.top + 6))
+        self.list.draw(s, pygame.Rect(0, rect.top + 26, W, rect.height - 26))
+
+    def tap(self, row: Row) -> None:
+        n = row.data
+        if n is None:                                   # "Other network…"
+            self.app.push_overlay(Keyboard("Network name (SSID)", lambda ssid: self._ask_password(
+                {"ssid": ssid.strip(), "secured": True, "saved": False}) if ssid.strip() else None,
+                max_len=32, ok_label="Next"))
+            return
+        if n.get("in_use"):
+            self.long(row)
+            return
+        self.st.confirm_leave_hotspot(lambda: self._connect(n))
+
+    def _connect(self, n: dict) -> None:
+        if n.get("saved") and n.get("uuid"):
+            self.st.join(n["ssid"], uuid=n["uuid"])
+        elif n.get("secured"):
+            self._ask_password(n)
+        else:
+            self.st.join(n["ssid"])
+
+    def _ask_password(self, n: dict) -> None:
+        def go(pw: str) -> None:
+            if pw and not 8 <= len(pw) <= 63:
+                self.app.toast("Wi-Fi passwords have 8-63 characters")
+                return
+            self.st.join(n["ssid"], password=pw or None)
+        self.app.push_overlay(Keyboard(f"Password for {n['ssid']}", go, masked=True, max_len=63,
+                                       ok_label="Connect"))
+
+    def long(self, row: Row) -> None:
+        n = row.data
+        if not n or not n.get("saved") or not n.get("uuid"):
+            return
+
+        def forget():
+            self.app.task(lambda: self.app.wifi.forget(n["uuid"]),
+                          lambda _r: (self.app.toast(f"Forgot {n['ssid']}"), self.scan()),
+                          lambda e: self.app.toast(str(e)))
+        self.app.push_overlay(ActionSheet(n["ssid"], [("Forget this network", forget, "danger")]))
+
+
+class HotspotPage(Page):
+    title = "Hotspot"
+
+    def __init__(self, settings: "Settings"):
+        self.st = settings
+        self.app = settings.app
+        self.info: dict | None = None
+        self.show_pw = False
+        self.reload()
+
+    def reload(self) -> None:
+        self.app.task(self.app.wifi.reveal, lambda r: setattr(self, "info", r),
+                      lambda e: self.app.toast(str(e)))
+
+    def body(self, app, s, rect):
+        f = app.fonts
+        net = self.st.net or {}
+        hs = net.get("hotspot") or {}
+        active = bool(hs.get("active"))
+        y = rect.top + 8
+        icon(s, "radio-tower", ACCENT if active else TEXT3, (30, y + 20), 26)
+        title = "Hotspot on" if active else "Hotspot off"
+        clients = hs.get("clients")
+        sub = (f"{clients} device{'s' if clients != 1 else ''} connected · {hs.get('ip', '10.42.0.1')}"
+               if active and clients is not None else
+               ("Phones join LYRA directly - no router needed" if not active else hs.get("ip", "")))
+        s.blit(f.render(title, 16, TEXT, True), (56, y + 2))
+        s.blit(f.render(f.fit(sub, 13, W - 150), 13, TEXT2), (56, y + 24))
+        self.st._toggle(s, pygame.Rect(W - 76, y - 2, 68, 48), active, self.st.toggle_hotspot)
+        y += 56
+        info = self.info or {}
+        for label, value, edit, extra in (
+                ("Name", info.get("ssid") or hs.get("ssid") or "…", self.edit_ssid, None),
+                ("Password", (info.get("password", "") if self.show_pw else "•" * 10) if info else "…",
+                 self.edit_password, "eye-off" if self.show_pw else "eye")):
+            row = pygame.Rect(0, y, W, 48)
+            pygame.draw.line(s, LINE, (12, row.bottom - 1), (W - 12, row.bottom - 1))
+            s.blit(f.render(label, 13, TEXT3), (14, y + 15))
+            s.blit(f.render(f.fit(value, 16, W - 230, True), 16, TEXT, True), (110, y + 13))
+            pe = pygame.Rect(W - 52, y, 48, 48)
+            icon(s, "pencil", TEXT2, pe.center, 20)
+            app.hit(pe, on_tap=edit)
+            if extra:
+                ey = pygame.Rect(W - 104, y, 48, 48)
+                icon(s, extra, TEXT2, ey.center, 20)
+                app.hit(ey, on_tap=lambda: setattr(self, "show_pw", not self.show_pw))
+            y += 48
+        _button(app, s, pygame.Rect(10, y + 8, W - 20, 44), "Show QR code to join", self.show_qr, "primary", 15,
+                enabled=bool(self.info))
+        note = "Changing the name or password disconnects devices on the hotspot."
+        s.blit(f.render(note, 12, TEXT3), (14, y + 60))
+
+    def show_qr(self) -> None:
+        if self.info:
+            self.app.push_overlay(QrOverlay(self.info))
+
+    def _configure(self, **kw) -> None:
+        prog = Progress("Updating hotspot")
+        self.app.push_overlay(prog)
+
+        def done(_r):
+            prog.finish(True, "Saved")
+            self.reload()
+            self.st.refresh(force=True)
+        self.app.task(lambda: self.app.wifi.configure_hotspot(**kw), done, lambda e: prog.finish(False, str(e)))
+
+    def edit_ssid(self) -> None:
+        cur = (self.info or {}).get("ssid", "")
+        self.app.push_overlay(Keyboard("Hotspot name", lambda v: self._configure(ssid=v.strip())
+                                       if v.strip() else None, initial=cur, max_len=32, ok_label="Save"))
+
+    def edit_password(self) -> None:
+        def save(v: str) -> None:
+            if not 8 <= len(v) <= 63:
+                self.app.toast("The password needs 8-63 characters")
+                return
+            self._configure(password=v)
+        self.app.push_overlay(Keyboard("New hotspot password (8-63 characters)", save, masked=True, max_len=63,
+                                       ok_label="Save"))
+
+
+def _iso_ts(s: str | None) -> float:
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat((s or "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return time.time()
+
+
 class Settings(Screen):
     name = "settings"
     TABS = (("wifi", "Wi-Fi"), ("bt", "Bluetooth"), ("system", "System"))
@@ -1024,11 +1230,7 @@ class Settings(Screen):
     def __init__(self, app):
         super().__init__(app)
         self.tab = "wifi"
-        self.wifi_status: WifiStatus | None = None
-        self.wifi_list = ListView(app, None, empty="Tap Scan to look for networks")
-        self.wifi_list.on_tap = self._wifi_tap
-        self.wifi_list.on_long = self._wifi_long
-        self.wifi_scanning = False
+        self.net: dict | None = None
         self.bt_state: BtState | None = None
         self.bt_list = ListView(app, None, empty="Tap Scan, then put your headphones in pairing mode")
         self.bt_list.on_tap = self._bt_tap
@@ -1036,84 +1238,129 @@ class Settings(Screen):
         self.bt_scan_until = 0.0
         self._last_refresh = 0.0
 
+    @property
+    def wifi_status(self) -> dict | None:            # kept for callers expecting the old name
+        return self.net
+
     def on_show(self) -> None:
         self.refresh(force=True)
 
     def refresh(self, force: bool = False) -> None:
         now = time.monotonic()
-        interval = 2.0 if (self.tab == "bt" and now < self.bt_scan_until) else 10.0
+        fast = (self.tab == "bt" and now < self.bt_scan_until) or (self.tab == "wifi" and self.net
+                                                                   and self.net.get("joining"))
+        interval = 2.0 if fast else 5.0
         if not force and now - self._last_refresh < interval:
             return
         self._last_refresh = now
-        if self.tab == "wifi":
-            self.app.task(self.app.wifi.status, self._set_wifi_status, lambda e: None)
+        if self.tab == "wifi" or self.tab == "system":
+            self.app.task(self.app.wifi.status, self.app.set_network, lambda e: None)
         elif self.tab == "bt":
             self.app.task(self.app.bt.state, self._set_bt_state, lambda e: None)
 
-    # ---- wifi ---------------------------------------------------------------------------
-    def _set_wifi_status(self, st: WifiStatus) -> None:
-        self.wifi_status = st
-        self.app.set_wifi_status(st)
-
-    def wifi_scan(self) -> None:
-        if self.wifi_scanning:
+    # ---- wifi / hotspot -----------------------------------------------------------------
+    def set_mode(self, mode: str) -> None:
+        if self.net and self.net.get("mode") == mode:
             return
-        self.wifi_scanning = True
+        labels = {"auto": "Auto", "client": "Wi-Fi only", "hotspot": "Hotspot only"}
 
-        def done(nets: list[Network]):
-            self.wifi_scanning = False
-            self.wifi_list.set_rows([Row(n.ssid, ("Connected" if n.in_use else "Saved" if n.saved else
-                                                  ("Secured" if n.secured else "Open")),
-                                         f"{n.signal}%", data=n, icon=f"wifi:{n.bars}", accent=n.in_use)
-                                     for n in nets])
-            self.wifi_list.empty = "No networks found"
+        def go():
+            prog = Progress(f"Switching to {labels[mode]}")
+            self.app.push_overlay(prog)
 
-        def fail(e):
-            self.wifi_scanning = False
-            self.app.toast(str(e))
-        self.app.task(self.app.wifi.scan, done, fail)
+            def done(st):
+                self.app.set_network(st)
+                prog.finish(True, {"auto": "Uses your Wi-Fi; starts the hotspot when no network is available.",
+                                   "client": "The hotspot will not start by itself.",
+                                   "hotspot": "LYRA always runs its own Wi-Fi."}[mode])
+            self.app.task(lambda: self.app.wifi.set_mode(mode), done, lambda e: prog.finish(False, str(e)))
+        if mode == "client" and self.net and (self.net.get("hotspot") or {}).get("active"):
+            self.app.confirm("Turn the hotspot off?", "Devices connected to LYRA's hotspot will be disconnected.",
+                             "Switch", go)
+        else:
+            go()
 
-    def _wifi_connect(self, n: Network, password: str | None = None) -> None:
-        prog = Progress(f"Connecting to {n.ssid}", "This can take up to 45 seconds")
+    def toggle_hotspot(self) -> None:
+        active = bool(self.net and (self.net.get("hotspot") or {}).get("active"))
+
+        def go():
+            prog = Progress("Stopping hotspot" if active else "Starting hotspot",
+                            "" if active else "Your phone can join in a few seconds")
+            self.app.push_overlay(prog)
+
+            def done(st):
+                self.app.set_network(st)
+                prog.finish(True, "Hotspot off - looking for your Wi-Fi" if active else
+                            f"Hotspot {((st or {}).get('hotspot') or {}).get('ssid', '')} is on")
+            self.app.task(lambda: self.app.wifi.hotspot(not active), done, lambda e: prog.finish(False, str(e)))
+        if active:
+            self.app.confirm("Stop the hotspot?", "Devices connected to it will be disconnected.", "Stop", go)
+        else:
+            go()
+
+    def confirm_leave_hotspot(self, then: Callable[[], None]) -> None:
+        hs = (self.net or {}).get("hotspot") or {}
+        if hs.get("active"):
+            self.app.confirm("Leave hotspot mode?",
+                             "Joining a network turns the hotspot off and disconnects phones using it. "
+                             "If the network does not connect within about a minute, the hotspot comes back.",
+                             "Continue", then)
+        else:
+            then()
+
+    def join(self, ssid: str, password: str | None = None, uuid: str | None = None) -> None:
+        prog = Progress(f"Connecting to {ssid}", "Up to 45 seconds…")
         self.app.push_overlay(prog)
 
         def work():
-            self.app.wifi.connect(n.ssid, password, None if password else (n.uuid if n.saved else None))
-            return self.app.wifi.status()
+            res = self.app.wifi.join(ssid=None if uuid else ssid, password=password, uuid=uuid)
+            deadline = time.monotonic() + 90
+            st = self.app.wifi.status()
+            while st.get("joining") and time.monotonic() < deadline:
+                time.sleep(2)
+                st = self.app.wifi.status()
+            return res, st
 
-        def done(st: WifiStatus):
-            self._set_wifi_status(st)
-            prog.finish(True, f"Connected · IP {st.ip or 'pending'}")
-            self.wifi_scan()
-
+        def done(r):
+            _res, st = r
+            self.app.set_network(st)
+            lj = st.get("last_join") or {}
+            if lj.get("ok"):
+                prog.finish(True, f"Connected to {lj.get('ssid', ssid)} · IP {st.get('ip') or 'pending'}")
+            else:
+                back = " LYRA's hotspot is back on." if lj.get("fell_back_to_hotspot") else ""
+                prog.finish(False, f"{lj.get('error') or 'Could not connect'}.{back}")
         self.app.task(work, done, lambda e: prog.finish(False, str(e)))
 
-    def _wifi_tap(self, row: Row) -> None:
-        n: Network = row.data
-        if n.in_use:
-            self._wifi_long(row)
-        elif n.saved:
-            self._wifi_connect(n)
-        elif n.secured:
-            self.app.push_overlay(Keyboard(f"Password for {n.ssid}", lambda pw: self._wifi_connect(n, pw),
-                                           masked=True, max_len=64, ok_label="Connect"))
-        else:
-            self._wifi_connect(n)
-
-    def _wifi_long(self, row: Row) -> None:
-        n: Network = row.data
-        if not n.saved or not n.uuid:
-            return
-        def forget():
-            self.app.task(lambda: self.app.wifi.forget(n.uuid),
-                          lambda _r: (self.app.toast(f"Forgot {n.ssid}"), self.wifi_scan()),
-                          lambda e: self.app.toast(str(e)))
-        self.app.push_overlay(ActionSheet(n.ssid, [("Forget this network", forget, "danger")]))
-
     def _wifi_toggle(self) -> None:
-        on = not (self.wifi_status and self.wifi_status.radio_on)
-        self.app.task(lambda: (self.app.wifi.set_radio(on), self.app.wifi.status())[1], self._set_wifi_status,
+        on = not (self.net and self.net.get("radio_on"))
+        self.app.task(lambda: self.app.wifi.set_radio(on), self.app.set_network,
                       lambda e: self.app.toast(str(e)))
+
+    def _wifi_summary(self) -> tuple[str, str, str, bool]:
+        """(icon, title, subtitle, radio_on) for the status line."""
+        st = self.net
+        if st is None:
+            return "wifi", "Wi-Fi", "Checking…", False
+        if not st.get("available", True):
+            return "wifi-off", "Network service unavailable", st.get("error") or "", False
+        hs = st.get("hotspot") or {}
+        state = st.get("state")
+        if state == "hotspot":
+            c = hs.get("clients")
+            return ("radio-tower", f"Hotspot {hs.get('ssid', '')}",
+                    f"{c if c is not None else '?'} connected · open http://10.42.0.1", True)
+        if state == "client":
+            return (wifi_icon_name(signal_bars(st.get("signal"))), f"Connected to {st.get('ssid') or 'Wi-Fi'}",
+                    f"Signal {st.get('signal') or '?'}% · IP {st.get('ip') or '-'}", True)
+        if state == "connecting":
+            j = st.get("joining") or {}
+            return "loader", f"Connecting to {j.get('ssid') or 'Wi-Fi'}…", "", True
+        if state == "off":
+            return "wifi-off", "Wi-Fi is off", "Music keeps playing offline", False
+        fb = st.get("hotspot_fallback_in_s")
+        sub = f"Hotspot starts in {fb} s if no network connects" if fb else "No network connected"
+        return "wifi-off", "Not connected", sub, True
 
     # ---- bluetooth ----------------------------------------------------------------------
     def _set_bt_state(self, st: BtState) -> None:
@@ -1204,37 +1451,50 @@ class Settings(Screen):
         pygame.draw.circle(s, TEXT, (track.right - 15 if on else track.left + 15, track.centery), 12)
         self.app.hit(rect, on_tap=cb)
 
-    def _status_line(self, s, body, title: str, sub: str, on: bool, cb) -> None:
+    def _status_line(self, s, body, title: str, sub: str, on: bool, cb, icon_name: str | None = None) -> None:
         f = self.app.fonts
-        s.blit(f.render(f.fit(title, 16, W - 110, True), 16, TEXT, True), (14, body.top + 8))
-        s.blit(f.render(f.fit(sub, 13, W - 110), 13, TEXT2), (14, body.top + 30))
+        x = 14
+        if icon_name:
+            icon(s, icon_name, ACCENT if on else TEXT3, (28, body.top + 26), 24)
+            x = 52
+        s.blit(f.render(f.fit(title, 16, W - 90 - x, True), 16, TEXT, True), (x, body.top + 8))
+        s.blit(f.render(f.fit(sub, 13, W - 90 - x), 13, TEXT2), (x, body.top + 30))
         self._toggle(s, pygame.Rect(W - 76, body.top + 2, 68, 48), on, cb)
 
     def _draw_wifi(self, s, body):
-        st = self.wifi_status
-        if st is None:
-            self._status_line(s, body, "Wi-Fi", "Checking…", False, lambda: None)
-        elif not st.available:
-            self._status_line(s, body, "Wi-Fi unavailable", st.extra.get("error", ""), False, lambda: None)
-        elif not st.radio_on:
-            self._status_line(s, body, "Wi-Fi is off", "Music keeps playing offline", False, self._wifi_toggle)
-        elif st.state == "connected":
-            self._status_line(s, body, f"Connected to {st.ssid or 'network'}",
-                              f"Signal {st.signal or 0}% · IP {st.ip or '-'}", True, self._wifi_toggle)
-        else:
-            self._status_line(s, body, "Not connected", st.state.capitalize(), True, self._wifi_toggle)
-        radio_on = bool(st and st.radio_on)
-        _button(self.app, s, pygame.Rect(10, body.top + 54, W - 20, 44),
-                "Scanning…" if self.wifi_scanning else "Scan networks", self.wifi_scan, "secondary", 15,
-                enabled=radio_on and not self.wifi_scanning)
-        self.wifi_list.draw(s, pygame.Rect(0, body.top + 102, W, body.bottom - body.top - 102))
+        app, f = self.app, self.app.fonts
+        ic, title, sub, radio = self._wifi_summary()
+        self._status_line(s, body, title, sub, radio, self._wifi_toggle, ic)
+        mode = (self.net or {}).get("mode", "auto")
+        y = body.top + 56
+        s.blit(f.render("Mode", 13, TEXT3), (14, y + 14))
+        from .wifi import MODES
+        seg_w = (W - 80) // len(MODES)
+        for i, (key, label) in enumerate(MODES):
+            r = pygame.Rect(70 + i * seg_w, y, seg_w - 4, 44)
+            on = key == mode
+            pygame.draw.rect(s, ACCENT if on else SURFACE2, r, border_radius=22)
+            t = f.render(label, 14, BG if on else TEXT, True)
+            s.blit(t, t.get_rect(center=r.center))
+            app.hit(r, on_tap=lambda k=key: self.set_mode(k))
+        y += 52
+        bw = (W - 30) // 2
+        _button(app, s, pygame.Rect(10, y, bw, 44), "Networks", lambda: app.push_overlay(NetworksPage(self)),
+                "secondary", 15, enabled=radio)
+        _button(app, s, pygame.Rect(20 + bw, y, bw, 44), "Hotspot", lambda: app.push_overlay(HotspotPage(self)),
+                "secondary", 15, enabled=bool(self.net and self.net.get("available", True)))
+        lj = (self.net or {}).get("last_join")
+        if lj and not lj.get("ok") and not (self.net or {}).get("joining"):
+            msg = f"Last attempt: {lj.get('ssid')} - {lj.get('error') or 'failed'}"
+            icon(s, "alert-triangle", WARN, (24, y + 62), 16)
+            s.blit(f.render(f.fit(msg, 13, W - 60), 13, WARN), (40, y + 54))
 
     def _draw_bt(self, s, body):
         st = self.bt_state
         if st is None:
-            self._status_line(s, body, "Bluetooth", "Checking…", False, lambda: None)
+            self._status_line(s, body, "Bluetooth", "Checking…", False, lambda: None, "bluetooth")
         elif not st.available:
-            self._status_line(s, body, "Bluetooth unavailable", st.error or "", False, lambda: None)
+            self._status_line(s, body, "Bluetooth unavailable", st.error or "", False, lambda: None, "bluetooth-off")
         else:
             on = st.enabled and st.powered
             dev = st.connected
@@ -1244,7 +1504,8 @@ class Settings(Screen):
             else:
                 title = "No device connected" if on else "Bluetooth is off"
                 sub = "Tap a device below to connect" if on else "Turn on to use headphones/speakers"
-            self._status_line(s, body, title, sub, on, self._bt_toggle)
+            self._status_line(s, body, title, sub, on, self._bt_toggle,
+                              "bluetooth-connected" if dev else ("bluetooth" if on else "bluetooth-off"))
         scanning = time.monotonic() < self.bt_scan_until
         left = int(self.bt_scan_until - time.monotonic())
         on = bool(st and st.enabled and st.powered)
@@ -1265,7 +1526,7 @@ class Settings(Screen):
         rows = [
             ("Device", (dev.get("name") or "LYRA") + (f"  ·  v{version}" if version else "")),
             ("LYRA ID", dev.get("short_id") or dev.get("id") or "-"),
-            ("IP address", (self.wifi_status.ip if self.wifi_status else None) or app.ip_address() or "offline"),
+            ("IP address", (self.net or {}).get("ip") or app.ip_address() or "offline"),
             ("Temperature", f"{temp:.0f} °C" if isinstance(temp, (int, float)) else "not available"),
             ("Free storage", f"{free / 1e9:.1f} GB" if isinstance(free, (int, float)) else "-"),
         ]
@@ -1292,13 +1553,14 @@ class Settings(Screen):
 
 # ---- application -----------------------------------------------------------------------------
 class App:
-    def __init__(self, api: LocalApi, writer, *, wifi: WifiManager | None = None,
+    def __init__(self, api: LocalApi, writer, *, wifi: NetworkControl | None = None,
                  bt: BluetoothControl | None = None, calibration: Calibration | None = None,
                  calibration_path=None, idle_timeout_s: float = 0.0,
                  systemctl: Callable[[list[str]], None] | None = None):
         self.api = api
         self.writer = writer
-        self.wifi = wifi or WifiManager()
+        self.wifi = wifi or NetworkControl(api)
+        self.network: dict | None = None
         self.bt = bt or BluetoothControl(api)
         self.calibration = calibration
         self.calibration_path = calibration_path
@@ -1330,7 +1592,6 @@ class App:
         self._pressed: Hit | None = None
         self._last_input = time.monotonic()
         self.asleep = False
-        self.wifi_bars = 0
         self.screens = {"now": NowPlaying(self), "library": Library(self), "settings": Settings(self)}
         self.screen = self.screens["now"]
         from .touch import GestureRecognizer
@@ -1400,11 +1661,22 @@ class App:
     def ip_address(self) -> str | None:
         return local_ip()
 
-    def set_wifi_status(self, st: WifiStatus | None) -> None:
-        connected = bool(st and st.state == "connected")
-        self.wifi_bars = max(1, signal_bars(st.signal)) if connected else 0
-        self.screens["settings"].wifi_status = st
+    def set_network(self, st: dict | None) -> None:
+        """Latest /api/network status (status-bar icon, Settings > Wi-Fi)."""
+        self.network = st
+        self.screens["settings"].net = st
         self._dirty = True
+
+    def network_icon(self) -> tuple[str, tuple]:
+        st = self.network or {}
+        state = st.get("state")
+        if state == "hotspot":
+            return "radio-tower", ACCENT
+        if state == "client":
+            return wifi_icon_name(signal_bars(st.get("signal"))), TEXT
+        if state == "connecting":
+            return "wifi-low", TEXT3
+        return "wifi-off", TEXT3
 
     def artwork_for(self, track_id: str | None) -> pygame.Surface | None:
         if not track_id:
@@ -1664,13 +1936,18 @@ class App:
         pygame.draw.rect(s, BG, (0, 0, W, STATUS_H))
         s.blit(f.render(time.strftime("%H:%M"), 13, TEXT2, True), (10, 3))
         x = W - 10
-        icon_wifi(s, TEXT if self.wifi_bars else TEXT3, (x - 18, 17), self.wifi_bars)
-        x -= 30
+        name, col = self.network_icon()
+        icon(s, name, col, (x - 9, 11), 17)
+        x -= 26
+        dev = (self.status or {}).get("device") or {}
+        if dev.get("claimed") and not dev.get("cloud_online"):
+            icon(s, "cloud-off", TEXT3, (x - 9, 11), 16)          # offline: sync waits, playback unaffected
+            x -= 26
         audio = self.audio or {}
         bt = audio.get("bluetooth") or {}
         if bt.get("connected"):
-            icon_bt(s, ACCENT, (x, 11), 7)
-            x -= 16
+            icon(s, "bluetooth", ACCENT, (x - 7, 11), 16)
+            x -= 22
         label = "Bluetooth" if audio.get("output") == "bluetooth" else "Jack"
         t = f.render(label, 12, TEXT2)
         s.blit(t, (x - t.get_width(), 4))
@@ -1789,9 +2066,9 @@ class App:
             for g in self.gestures.poll():
                 self.dispatch(g)
             now = time.monotonic()
-            if now - last_wifi >= 30 and not self.asleep:      # status-bar Wi-Fi icon
+            if now - last_wifi >= 10 and not self.asleep:      # status-bar network icon
                 last_wifi = now
-                self.task(self.wifi.status, self.set_wifi_status, lambda e: None)
+                self.task(self.wifi.status, self.set_network, lambda e: None)
             if (self.idle_timeout_s and not self.asleep and not self.overlays
                     and now - self._last_input > self.idle_timeout_s):
                 self.asleep, self._dirty = True, True
