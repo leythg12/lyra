@@ -189,9 +189,13 @@ class Core:
             self.outputs.restore()
         self.engine.start(monitor=self.monitor)
         from .api.server import ApiServer, LocalApi, load_pin
+        from .net.server import DEFAULT_SOCKET, NetClient
+        net_socket = os.environ.get("LYRA_NET_SOCKET", DEFAULT_SOCKET)
+        # lyra-net owns Wi-Fi/hotspot; lyra-core only proxies /api/network/* to its socket.
+        net = NetClient(net_socket) if os.environ.get("LYRA_NET_DISABLED") != "1" else None
         api = LocalApi(config=self.config, db=self.db, paths=self.paths, engine=self.engine,
                        library=self.library, outputs=self.outputs, bluetooth=self.bluetooth,
-                       identity=self.identity, mpd=self.mpd, pin=load_pin(self.config))
+                       identity=self.identity, mpd=self.mpd, pin=load_pin(self.config), net=net)
         self.api_server = ApiServer(api, self.api_host, self.api_port).start()
         if self.bluetooth is not None:
             try:

@@ -82,7 +82,18 @@ CSP_HTML = ("default-src 'self'; img-src 'self' blob: data:; style-src 'self'; s
             "frame-ancestors 'none'")
 CSP_SVG = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
 BT_STATUS = {"invalid_address": 422, "device_not_found": 404, "adapter_unavailable": 503,
-             "pairing_failed": 409, "connection_failed": 409}
+             "pairing_failed": 409, "connection_failed": 409, "device_busy": 409}
+# Hotspot address (NetworkManager shared mode, lyra.net.nm.HOTSPOT_IP) and the OS connectivity
+# checks a phone/laptop makes after joining a Wi-Fi network. Anything other than the "real"
+# answer makes the OS show the captive-portal sheet, which then loads the LYRA UI.
+HOTSPOT_IP = "10.42.0.1"
+CAPTIVE_PROBE_PATHS = frozenset({
+    "/hotspot-detect.html", "/library/test/success.html",            # Apple (iOS / macOS)
+    "/generate_204", "/gen_204",                                       # Android / ChromeOS
+    "/connecttest.txt", "/ncsi.txt", "/redirect",                      # Windows
+    "/canonical.html", "/success.txt",                                 # Firefox
+    "/check_network_status.txt", "/nm-check.txt",                      # Linux desktops
+})
 SETTING_KEYS = tuple(DEFAULT_SETTINGS)
 
 
@@ -227,6 +238,9 @@ class _TTLCache:
         with self._lock:
             if key is None:
                 self._data.clear()
+            elif key.endswith(":"):                      # prefix, e.g. "net:"
+                for k in [k for k in self._data if k.startswith(key)]:
+                    self._data.pop(k, None)
             else:
                 self._data.pop(key, None)
 
@@ -237,7 +251,9 @@ class LocalApi:
     def __init__(self, *, config: Config | None, db: Database, paths: Paths, engine: PlayerEngine,
                  library: Library, outputs: Any = None, bluetooth: Any = None, identity: Any = None,
                  mpd: Any = None, static_dir: Path | None = None, pin: str | None = None,
-                 hostname: str | None = None):
+                 hostname: str | None = None, net: Any = None):
+        # net: lyra.net.server.NetClient (or anything with .call(op, **args)); None = no lyra-net
+        self.net = net
         self.config = config
         self.db = db
         self.paths = paths
@@ -286,6 +302,9 @@ class LocalApi:
         route("POST", "/api/audio/output", self.h_audio_output)
         route("GET", "/api/bluetooth/devices", self.h_bt_devices)
         route("POST", "/api/bluetooth/(scan|pair|connect|disconnect|forget|power)", self.h_bt_action)
+        route("GET", "/api/network", self.h_network)
+        route("POST", "/api/network/(scan|connect|forget|mode|radio)", self.h_network_action)
+        route("POST", "/api/network/hotspot/(start|stop|config|reveal)", self.h_hotspot_action)
         route("GET", "/api/settings", self.h_settings)
         route("PATCH", "/api/settings", self.h_settings_patch)
         route("POST", "/api/internal/library-changed", self.h_internal_library_changed)
@@ -310,8 +329,11 @@ class LocalApi:
         return h in ("localhost", "lyra", self.hostname) or h.endswith(".local") or h == f"{self.hostname}.local"
 
     def handle(self, method: str, raw_path: str, headers: Any, client_ip: str,
-               read_body: Callable[[], bytes]) -> Response:
+               read_body: Callable[[], bytes], local_ip: str | None = None) -> Response:
         try:
+            captive = self.captive_redirect(method, raw_path, headers, local_ip)
+            if captive is not None:
+                return captive
             return self._handle(method, raw_path, headers, client_ip, read_body)
         except ApiError as e:
             return error_response(e.status, e.code, e.message)
@@ -321,6 +343,113 @@ class LocalApi:
                 return mapped
             log.exception("unhandled error for %s %s", method, raw_path.split("?")[0])
             return error_response(500, "internal", "internal error")
+
+    # ---- captive portal (hotspot only) ------------------------------------------------------
+    def hotspot_active(self) -> bool:
+        if self.net is None:
+            return False
+        def fetch() -> bool:
+            try:
+                return bool(((self.net.call("status", timeout=3) or {}).get("hotspot") or {}).get("active"))
+            except Exception:  # noqa: BLE001 - lyra-net down: fall back to the address check alone
+                return True
+        return self.cache.get("net:hotspot", 5.0, fetch)
+
+    def captive_redirect(self, method: str, raw_path: str, headers: Any, local_ip: str | None) -> Response | None:
+        """When a phone joins LYRA's hotspot, answer its connectivity checks (and any request for a
+        foreign host name - NetworkManager's dnsmasq resolves every name to us) with a redirect to
+        the LYRA UI, so the OS opens it as a captive portal. Only for connections that arrived on
+        the hotspot address; on a normal network nothing changes."""
+        if not local_ip or local_ip.removeprefix("::ffff:") != HOTSPOT_IP:
+            return None
+        if not self.hotspot_active():
+            return None
+        path = urlsplit(raw_path).path or "/"
+        host = (headers.get("Host") or "").strip().lower().split(":")[0].rstrip(".")
+        ours = host in (HOTSPOT_IP, "lyra", "lyra.local", self.hostname, f"{self.hostname}.local")
+        if ours and path.lower() not in CAPTIVE_PROBE_PATHS:
+            return None
+        if method not in ("GET", "HEAD"):
+            return None if ours else error_response(403, "forbidden", "not a LYRA address")
+        target = f"http://{HOTSPOT_IP}/"
+        body = (f'<!doctype html><meta charset="utf-8"><title>LYRA</title>'
+                f'<meta http-equiv="refresh" content="0;url={target}"><a href="{target}">Open LYRA</a>').encode()
+        return Response(302, body, {"Location": target, "Content-Type": "text/html; charset=utf-8",
+                                    "Cache-Control": "no-store"})
+
+    # ---- network (lyra-net) ----------------------------------------------------------------
+    def _net(self, op: str, timeout: float = 10, **args: Any) -> Any:
+        if self.net is None:
+            raise ApiError(503, "unavailable", "network management is not available")
+        try:
+            return self.net.call(op, timeout=timeout, **args)
+        except Exception as e:  # noqa: BLE001
+            code = getattr(e, "code", "network_error")
+            status = {"validation_failed": 422, "conflict": 409, "unavailable": 503, "bad_request": 400,
+                      "timeout": 504}.get(code, 502)
+            raise ApiError(status, code, str(e)) from None
+
+    def network_status(self) -> dict | None:
+        if self.net is None:
+            return None
+        def fetch():
+            try:
+                return self._net("status", timeout=4)
+            except ApiError as e:
+                return {"available": False, "error": e.message, "state": "unavailable"}
+        return self.cache.get("net:status", 2.0, fetch)
+
+    def h_network(self, body: dict, query: dict) -> Response:
+        self.cache.clear("net:status")
+        st = self.network_status()
+        if st is None:
+            raise ApiError(503, "unavailable", "network management is not available")
+        return json_response(st)
+
+    def h_network_action(self, action: str, body: dict, query: dict) -> Response:
+        self.cache.clear("net:")
+        if action == "scan":
+            _fields(body, set())
+            return json_response(self._net("scan", timeout=40))
+        if action == "connect":
+            _fields(body, {"ssid", "password", "uuid"})
+            if not body.get("ssid") and not body.get("uuid"):
+                raise ApiError(422, "validation_failed", "ssid or uuid required")
+            args = {k: body[k] for k in ("ssid", "password", "uuid") if body.get(k) is not None}
+            for k, v in args.items():
+                _str(v, k, 128)
+            return json_response(self._net("join", **args), 202)
+        if action == "forget":
+            _fields(body, {"uuid"}, {"uuid"})
+            return json_response(self._net("forget", uuid=_str(body["uuid"], "uuid", 64)))
+        if action == "mode":
+            _fields(body, {"mode"}, {"mode"})
+            return json_response(self._net("set_mode", mode=_str(body["mode"], "mode", 16)))
+        _fields(body, {"on"}, {"on"})
+        if not isinstance(body["on"], bool):
+            raise ApiError(422, "validation_failed", "on must be a boolean")
+        return json_response(self._net("radio", timeout=20, on=body["on"]))
+
+    def h_hotspot_action(self, action: str, body: dict, query: dict) -> Response:
+        self.cache.clear("net:")
+        if action == "start":
+            _fields(body, set())
+            return json_response(self._net("hotspot_start", timeout=45))
+        if action == "stop":
+            _fields(body, set())
+            return json_response(self._net("hotspot_stop", timeout=30))
+        if action == "config":
+            _fields(body, {"ssid", "password"})
+            args = {k: _str(body[k], k, 128) for k in ("ssid", "password") if body.get(k) is not None}
+            if not args:
+                raise ApiError(422, "validation_failed", "ssid and/or password required")
+            return json_response(self._net("hotspot_config", timeout=45, **args))
+        # reveal: the password is only ever returned by a POST, i.e. behind X-Lyra-Local + PIN
+        _fields(body, set())
+        info = self._net("hotspot_reveal")
+        info["qr_wifi_svg"] = qr.svg(info["qr_payload"])
+        info["qr_url_svg"] = qr.svg(info["urls"][0])
+        return json_response(info)
 
     @staticmethod
     def map_exception(e: Exception) -> Response | None:
@@ -506,6 +635,7 @@ class LocalApi:
         return json_response({
             "device": self.device_info(), "player": self.engine.state(), "audio": audio,
             "storage": self.storage(), "system": self.system(),
+            "network": self.network_status(),
             "local_api": {"pin_required": bool(self.pin)},
         })
 
@@ -986,7 +1116,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._body_consumed = True
             return data
 
-        resp = api.handle(self.command, self.path, self.headers, self.client_address[0], read_body)
+        try:
+            local_ip = self.connection.getsockname()[0]
+        except (OSError, IndexError):
+            local_ip = None
+        resp = api.handle(self.command, self.path, self.headers, self.client_address[0], read_body,
+                          local_ip=local_ip)
         if not self._body_consumed:
             self.close_connection = True  # unread body left on the socket: do not reuse it
         self._send(resp)
