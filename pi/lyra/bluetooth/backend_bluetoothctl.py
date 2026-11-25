@@ -29,8 +29,8 @@ from typing import Callable, Iterable
 
 from . import parse
 from .backend import BluetoothBackend
-from .errors import (AdapterUnavailable, BluetoothError, ConnectionFailed, DeviceNotFound,
-                     PairingFailed, normalize_address)
+from .errors import (AdapterUnavailable, BluetoothError, ConnectionFailed, DeviceBusy,
+                     DeviceNotFound, PairingFailed, is_busy_error, normalize_address)
 
 log = logging.getLogger("lyra.bluetooth.bluetoothctl")
 
@@ -278,6 +278,8 @@ class BluetoothctlBackend(BluetoothBackend):
                 return
             if "not available" in err:
                 raise DeviceNotFound("device went away during pairing", address=addr)
+            if is_busy_error(err) or is_busy_error(res.output):
+                raise DeviceBusy(address=addr)
             raise PairingFailed(f"pairing refused or failed: {err}", address=addr)
 
     def trust(self, address: str) -> None:
@@ -305,6 +307,8 @@ class BluetoothctlBackend(BluetoothBackend):
             err = parse.bluez_error(res.output) or ("timed out" if res.timed_out else "unknown error")
             if "not available" in err:
                 raise DeviceNotFound("device not available (out of range or forgotten)", address=addr)
+            if is_busy_error(err) or is_busy_error(res.output):
+                raise DeviceBusy(address=addr)
             if "profile-unavailable" in err:
                 raise ConnectionFailed("A2DP profile unavailable — is bluealsa.service running?",
                                        address=addr)

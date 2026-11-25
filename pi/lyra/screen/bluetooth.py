@@ -81,6 +81,8 @@ def _msg(e: Exception) -> str:
             "pairing_failed": "Pairing refused - put the device in pairing mode",
             "device_not_found": "Device not found - is it in pairing mode and close by?",
             "connection_failed": "Could not connect - is the device on and in range?",
+            # BlueZ br-connection-canceled: the speaker still holds a link to another host
+            "device_busy": "Speaker is busy - disconnect it from your phone and retry",
         }.get(e.code, str(e))
     return str(e)
 

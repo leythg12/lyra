@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .backend import BluetoothBackend, looks_like_audio
-from .errors import (AdapterUnavailable, ConnectionFailed, DeviceNotFound, PairingFailed,
+from .errors import (AdapterUnavailable, ConnectionFailed, DeviceBusy, DeviceNotFound, PairingFailed,
                      normalize_address)
 
 
@@ -36,6 +36,7 @@ class FakeDevice:
     connected: bool = False
     refuse_pairing: bool = False
     refuse_connect: bool = False
+    busy_with_other_host: bool = False   # simulates br-connection-canceled (speaker held by a phone)
     rssi: int | None = -60
     battery: int | None = None
     codec: str | None = "SBC"
@@ -204,6 +205,8 @@ class FakeBluetoothBackend(BluetoothBackend):
             if not d.in_range:
                 raise ConnectionFailed("device unreachable (switched off or out of range)",
                                        address=d.address)
+            if d.busy_with_other_host:
+                raise DeviceBusy(address=d.address)
             if d.refuse_connect or not d.paired:
                 raise ConnectionFailed("connect failed: org.bluez.Error.Failed", address=d.address)
             d.connected = True

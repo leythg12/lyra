@@ -44,7 +44,7 @@ from typing import Any, Callable
 
 from ..db import utc_now
 from .backend import NON_AUDIO_ICONS, BluetoothBackend
-from .errors import (AdapterUnavailable, BluetoothError, ConnectionFailed, DeviceNotFound,
+from .errors import (AdapterUnavailable, BluetoothError, ConnectionFailed, DeviceBusy, DeviceNotFound,
                      normalize_address)
 
 log = logging.getLogger("lyra.bluetooth")
@@ -515,6 +515,8 @@ class BluetoothManager:
         self._upsert(addr, info, paired=True, trusted=True)
         try:
             return self.connect(addr)
+        except DeviceBusy:
+            raise                       # keep the actionable "speaker is busy" message/code
         except BluetoothError as e:
             raise ConnectionFailed(f"paired, but connecting failed: {e}", address=addr) from e
 
