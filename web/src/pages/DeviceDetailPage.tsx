@@ -133,7 +133,7 @@ function describeCmd(c: Command): string {
   if (c.type === "set_volume") return `Volume ${p.volume}`;
   if (c.type === "set_shuffle") return `Shuffle ${p.shuffle ? "on" : "off"}`;
   if (c.type === "set_repeat") return `Repeat ${p.repeat}`;
-  if (c.type === "set_output") return `Output → ${p.output}`;
+  if (c.type === "set_output") return `Output: ${p.output}`;
   return CMD_LABEL[c.type] ?? c.type;
 }
 

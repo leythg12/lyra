@@ -20,7 +20,7 @@ export function Artwork({ src, seed, alt = "", size, rounded = "md", icon = "mus
     >
       {show ? (
         <img src={src} alt={alt} loading="lazy" decoding="async" onError={() => setFailed(true)} draggable={false} />
-      ) : showInitials ? (
+      ) : showInitials && initials(seed) ? (
         <span className="artwork__initials" aria-hidden="true">{initials(seed)}</span>
       ) : (
         <span className="artwork__icon" aria-hidden="true"><Icon name={icon} size={size ? Math.max(14, Math.round(size * 0.36)) : 32} /></span>

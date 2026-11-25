@@ -70,7 +70,7 @@ export function AppShell() {
         <button className="sidebar__search" onClick={() => setSearchOpen(true)}>
           <Icon name="search" size={16} />
           <span>Search</span>
-          <kbd>{isMac() ? "⌘" : "Ctrl"} K</kbd>
+          <kbd>{isMac() ? <Icon name="command" size={12} title="Command" /> : "Ctrl"} K</kbd>
         </button>
         <nav className="sidebar__nav">
           {NAV.map((n) => (

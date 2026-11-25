@@ -19,7 +19,7 @@ export function gradientFor(seed: string): string {
 
 export function initials(s: string): string {
   const words = s.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return "♪";
+  if (words.length === 0) return "";
   return (words[0][0] + (words[1]?.[0] ?? "")).toUpperCase();
 }
 

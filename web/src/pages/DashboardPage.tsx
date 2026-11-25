@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import type { Device } from "@lyra/api-types";
 import { useDevices, useRecent, useStats } from "@/api/hooks";
 import { PageHeader } from "@/components/layout/AppShell";
-import { Badge, ButtonLink, Card, CardHeader, EmptyState, ErrorState, Icon, Skeleton, SkeletonRows, type IconName } from "@/components/ui";
+import { Badge, ButtonLink, Card, CardHeader, EmptyState, ErrorState, Icon, Skeleton, SkeletonRows, StatusDot, type IconName } from "@/components/ui";
 import { DeviceNowPlaying, DeviceTitle, MiniTrackRow } from "@/components/music";
 import { useAuth } from "@/auth/AuthContext";
 import { formatBytes, formatRelative, plural } from "@/lib/format";
@@ -56,7 +56,7 @@ export function DashboardPage() {
             <Stat icon="storage" label="Storage" value={formatBytes(s.total_bytes)} meta="in LYRA Cloud" />
             <Stat icon="playlist" label="Playlists" value={s.playlist_count.toLocaleString()} to="/playlists" />
             <Stat icon="speaker" label="Devices" value={s.device_count} to="/devices" meta={
-              <span className="row gap-2"><span className="t-success">● {s.online_device_count} online</span>{offline > 0 && <span className="t-faint">● {offline} offline</span>}</span>
+              <span className="row gap-2"><StatusDot status="online" label={`${s.online_device_count} online`} />{offline > 0 && <StatusDot status="offline" label={`${offline} offline`} />}</span>
             } />
           </>
         ) : null}

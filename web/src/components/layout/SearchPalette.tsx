@@ -123,7 +123,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
       </div>
       <div id="sp-list" role="listbox" aria-label="Search results" className="palette__results">
         {q.trim() && !loading && flat.length === 0 && <p className="palette__empty">No results for “{q.trim()}”. Press Enter to search the library.</p>}
-        {!q.trim() && <p className="palette__empty">Type to search. Use <kbd>↑</kbd> <kbd>↓</kbd> to move, <kbd>Enter</kbd> to open.</p>}
+        {!q.trim() && <p className="palette__empty">Type to search. Use <kbd><Icon name="arrowUp" size={12} title="Up" /></kbd> <kbd><Icon name="arrowDown" size={12} title="Down" /></kbd> to move, <kbd>Enter</kbd> to open.</p>}
         {groups.map((g) => (
           <div key={g.label} role="group" aria-label={g.label}>
             <div className="palette__group">{g.label}</div>
