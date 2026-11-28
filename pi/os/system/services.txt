@@ -19,8 +19,9 @@ mask    cups.service                   # no printing
 mask    cups.socket
 mask    cups.path
 mask    cups-browsed.service
-disable apt-daily.timer                # updates are explicit (`lyra update`), never in the background
-disable apt-daily-upgrade.timer
+# apt-daily(-upgrade).timer stay ENABLED (v0.4): unattended-upgrades installs Debian security
+# updates only, never reboots by itself (pi/os/update/apt, docs/UPDATES.md). LYRA itself updates
+# only through signed bundles (lyra-update).
 disable man-db.timer                   # no man pages needed; avoids nightly SD writes
 disable e2scrub_all.timer              # needs LVM snapshots; useless on a plain SD card
 disable e2scrub_reap.service

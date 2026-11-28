@@ -338,7 +338,31 @@ install_configs() {
     ln -sfn /run/lyra-net/issue /etc/issue.d/lyra.issue
     record /etc/issue.d/lyra.issue
     install_splash
+    install_update_files
     mkdir -p /var/log/journal   # Storage=persistent
+}
+
+# OTA updater (lyra-update) + Debian security updates. Public release keys only (never a private
+# key); keys added by a signed key rotation (rotated-*.pub) are never removed here.
+install_update_files() {
+    local k d unit n=0
+    install -d -m 0755 -o root -g root /etc/lyra/update-keys
+    for k in "$(resolve pi/os/update/keys)"/*.pub; do
+        [ -f "$k" ] || continue
+        install -m 0644 -o root -g root "$k" "/etc/lyra/update-keys/$(basename "$k")"
+        record "/etc/lyra/update-keys/$(basename "$k")"
+        n=$((n + 1))
+    done
+    [ "$n" -gt 0 ] || warn "no release public key in pi/os/update/keys - this device will refuse every update (run deployment/keygen.sh)"
+    install_file pi/os/update/apt/52lyra-unattended-upgrades /etc/apt/apt.conf.d/52lyra-unattended-upgrades 0644
+    install_file pi/os/update/apt/20auto-upgrades /etc/apt/apt.conf.d/20auto-upgrades 0644
+    for d in "$(resolve pi/os/update/systemd)"/*.d; do
+        [ -d "$d" ] || continue
+        unit="$(basename "$d")"
+        install_file "pi/os/update/systemd/$unit/lyra.conf" "/etc/systemd/system/$unit/lyra.conf" 0644
+    done
+    install_file pi/os/update/90-lyra-update-usb.rules /etc/udev/rules.d/90-lyra-update-usb.rules 0644
+    install -d -o "$LYRA_USER" -g "$LYRA_USER" -m 0750 "$STATE/updates-incoming"
 }
 
 # Boot splash: pre-rendered panel image for lyra-splash.service + Plymouth theme for HDMI.
@@ -468,7 +492,7 @@ configure_services() {
              lyra-apply@wifi-country.service lyra-net.service lyra-core.service lyra-sync.service lyra-backup.timer; do
         sysd enable "$u"
     done
-    for u in lyra-update.service lyra-update-check.timer lyra-video.service; do
+    for u in lyra-update.service lyra-update-check.timer lyra-video.service apt-daily.timer apt-daily-upgrade.timer; do
         if unit_exists "$u"; then sysd enable "$u"; fi
     done
     if [ "$NO_SCREEN" = 0 ]; then sysd enable lyra-screen.service; else sysd disable lyra-screen.service; fi
@@ -536,7 +560,8 @@ activate_main() {
     configure_services
     systemctl daemon-reload || warn "daemon-reload failed"
     sort -u "$MANIFEST" -o "$MANIFEST"
-    log "release activated${REBOOT_NEEDED:+ (boot configuration changed: reboot to apply)}"
+    udevadm control --reload >/dev/null 2>&1 || true
+    log "release activated$([ "$REBOOT_NEEDED" = 1 ] && echo ' (boot configuration changed: reboot to apply)')"
 }
 
 main() {

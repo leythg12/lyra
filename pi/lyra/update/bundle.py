@@ -262,18 +262,18 @@ def verify_bundle(path: Path | str, trusted: "K.TrustedKeys", current: str | Non
 def _verify_stream(tf: tarfile.TarFile, raw: Any, path: Path, size: int, digest: str, trusted: "K.TrustedKeys",
                    current: str | None, allow_downgrade: bool, extract_to: Path | None,
                    on_progress: Callable[[float], None] | None) -> VerifiedBundle:
+    # tarfile in stream mode: each member's data must be read before advancing to the next one.
     members = iter(tf)
-    m1 = next(members, None)
-    m2 = next(members, None)
-    if m1 is None or m2 is None or m1.name != "manifest.json" or m2.name != "manifest.sig":
-        raise _bad("bundle must start with manifest.json and manifest.sig")
-    for m in (m1, m2):
+    head: list[bytes] = []
+    for expected_name, limit in (("manifest.json", MAX_MANIFEST_BYTES), ("manifest.sig", MAX_SIG_BYTES)):
+        m = next(members, None)
+        if m is None or m.name != expected_name:
+            raise _bad("bundle must start with manifest.json and manifest.sig")
         _check_member(m)
         if not m.isfile():
             raise _bad(f"{m.name} must be a regular file")
-    # tarfile in stream mode: read each member before advancing.
-    manifest_bytes = _read_member(tf, m1, MAX_MANIFEST_BYTES)
-    sig_text = _read_member(tf, m2, MAX_SIG_BYTES)
+        head.append(_read_member(tf, m, limit))
+    manifest_bytes, sig_text = head
     sig = K.decode_signature(sig_text)
     signer = trusted.verify(manifest_bytes, sig)
     if signer is None:

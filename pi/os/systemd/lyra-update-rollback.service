@@ -1,0 +1,17 @@
+# OnFailure= of lyra-update.service: runs the recovery with the PREVIOUS release's code. It only
+# rolls back when lyra-update.service is really failed and a fresh update is involved (job in
+# progress, or the new release still on probation); then it starts lyra-update again.
+# Never enabled: systemd starts it only through OnFailure=.
+[Unit]
+Description=LYRA updater recovery (roll back a release whose updater fails)
+Documentation=file:///opt/lyra/docs/UPDATES.md
+ConditionPathExists=/opt/lyra/previous
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -m lyra.update.recover
+Environment=PYTHONPATH=/opt/lyra/previous
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+Environment=LYRA_CONFIG=/etc/lyra/lyra.conf
+TimeoutStartSec=900

@@ -157,7 +157,7 @@ class Layout:
         tmp = link.with_name(f".{link.name}.tmp-{os.getpid()}")
         if tmp.is_symlink() or tmp.exists():
             _remove_link(tmp)
-        os.symlink(f"releases/{version}", tmp, target_is_directory=True)
+        os.symlink(os.path.join("releases", version), tmp, target_is_directory=True)
         try:
             os.replace(tmp, link)
         except PermissionError:

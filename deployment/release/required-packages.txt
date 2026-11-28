@@ -1,0 +1,5 @@
+# Debian packages every LYRA release needs on the device. lyra-update installs the missing ones
+# (only when online) before switching; offline, an update that needs a missing package fails
+# before anything changes. One package per line.
+python3-cryptography
+unattended-upgrades

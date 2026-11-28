@@ -1,0 +1,15 @@
+# Started by udev (pi/os/update/90-lyra-update-usb.rules) for a USB stick partition: mounts it
+# read-only under /run/lyra-usb/%i, offers the newest lyra-<version>.tar.gz to lyra-update
+# (verified, shown in the UI, never installed automatically) and unmounts again.
+[Unit]
+Description=LYRA update from USB stick (%i)
+Documentation=file:///opt/lyra/docs/UPDATES.md
+After=lyra-update.service
+Requisite=lyra-update.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -m lyra.update.usb %i
+Environment=PYTHONPATH=/opt/lyra/current
+Environment=PYTHONDONTWRITEBYTECODE=1
+TimeoutStartSec=600

@@ -1,0 +1,7 @@
+# LYRA -> /etc/udev/rules.d/90-lyra-update-usb.rules
+# A USB stick partition with a vfat/exfat/ext filesystem starts lyra-update-usb@<dev>.service,
+# which mounts it read-only, offers a lyra-<version>.tar.gz to lyra-update (shown in the UI after
+# signature verification) and unmounts again. Nothing is ever installed automatically.
+ACTION=="add", SUBSYSTEM=="block", ENV{DEVTYPE}=="partition", ENV{ID_BUS}=="usb", ENV{ID_FS_USAGE}=="filesystem", ENV{ID_FS_TYPE}=="vfat|exfat|ext4|ext3|ext2", TAG+="systemd", ENV{SYSTEMD_WANTS}+="lyra-update-usb@%k.service"
+# Sticks formatted without a partition table (the whole disk carries the filesystem).
+ACTION=="add", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_BUS}=="usb", ENV{ID_FS_USAGE}=="filesystem", ENV{ID_FS_TYPE}=="vfat|exfat|ext4|ext3|ext2", TAG+="systemd", ENV{SYSTEMD_WANTS}+="lyra-update-usb@%k.service"

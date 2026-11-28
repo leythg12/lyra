@@ -155,7 +155,8 @@ case "$cmd" in
     backup) py -m lyra.tools.backup create ;;
     backups) py -m lyra.tools.backup list ;;
     restore) cmd_restore "$@" ;;
-    update) need_root update; exec "$LYRA_LIB/update.sh" "$@" ;;
+    update) need_root update; exec env PYTHONPATH="$LYRA_PREFIX/current" PYTHONDONTWRITEBYTECODE=1 python3 -m lyra.update.ctl "$@" ;;
+    update-from-git) need_root update-from-git; exec "$LYRA_LIB/update.sh" "$@" ;;   # developer path
     wifi) cmd_wifi "$@" ;;
     id) cmd_id ;;
     restart) need_root restart; systemctl restart mpd.service lyra-core.service lyra-sync.service; systemctl try-restart lyra-screen.service ;;

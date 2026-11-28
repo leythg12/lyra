@@ -1,0 +1,7 @@
+// LYRA -> /etc/apt/apt.conf.d/20auto-upgrades
+// Refresh package lists and apply security updates once a day (apt-daily*.timer, moved to the
+// night by the timer drop-ins in pi/os/update/systemd/). No automatic cleaning or reboots.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT::Periodic::Download-Upgradeable-Packages "0";
+APT::Periodic::AutocleanInterval "7";

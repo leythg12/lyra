@@ -1,0 +1,14 @@
+[Unit]
+Description=Daily LYRA update check (randomised per device)
+
+[Timer]
+OnCalendar=*-*-* 00:00:00
+# A stable random time of day per device spreads the cloud load; with Persistent= a missed run
+# (device switched off) happens shortly after the next boot.
+RandomizedDelaySec=24h
+FixedRandomDelay=true
+AccuracySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

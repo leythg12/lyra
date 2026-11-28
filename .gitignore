@@ -17,3 +17,9 @@ coverage/
 cloud/worker/wrangler.toml
 cloud/worker/r2-cors.json
 r2-creds.png
+
+# OTA release signing keys: the PRIVATE key lives only outside the repo ($LYRA_SIGNING_KEY)
+*.key
+*.pem.private
+lyra-release*.key
+.lyra/
