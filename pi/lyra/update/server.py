@@ -117,11 +117,13 @@ class _Handler(socketserver.StreamRequestHandler):
         srv = self.server
         self.connection.settimeout(300)
         uid = _peer_uid(self.connection)
+        # Read the request line first even from a refused peer: closing a socket with unread data
+        # makes Linux send RST, and the client would see "connection reset" instead of "forbidden".
+        raw = self.rfile.readline(MAX_REQUEST + 1)
         if srv.allowed_uids is not None and uid not in srv.allowed_uids:  # type: ignore[attr-defined]
             resp = {"ok": False, "error": {"code": "forbidden", "message": "not allowed"}}
             self.wfile.write(json.dumps(resp).encode("utf-8") + b"\n")
             return
-        raw = self.rfile.readline(MAX_REQUEST + 1)
         if not raw:
             return
         if len(raw) > MAX_REQUEST:
