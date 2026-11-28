@@ -29,6 +29,55 @@ First start: a 4-point **touch calibration** (tap four crosses) runs once and is
 `/var/lib/lyra-screen/touch-calibration.json`. Recalibrate any time from *System* or with
 `sudo lyra calibrate`.
 
+## v0.4: boot, idle clock, night mode, settings
+
+**Boot.** The kernel console never appears on the panel: `hdmi_force_hotplug=1` keeps the HDMI
+framebuffer as fb0 and `fbcon=map:0` maps every console to it; the cmdline gets `quiet
+loglevel=3 splash logo.nologo vt.global_cursor_default=0` (no penguins, no cursor;
+`disable_splash=1` was already set). udev (`90-lyra-panel.rules`) names the panel framebuffer
+`/dev/lyra-panel` and starts `lyra-splash.service`, which copies the pre-rendered RGB565 logo
+(`/usr/share/lyra/splash-panel.rgb565`, made at install time by `python3 -m lyra.screen
+--render-splash`) to the panel, then lyra-screen. lyra-screen shows the same logo with a loading
+animation and a status line ("Starting…", "Connecting to Wi-Fi…", "Hotspot ready · name /
+password", read from `/run/lyra-net/status.json`) until lyra-core answers, then cross-fades to
+Now Playing (~0.4 s). If lyra-core is not healthy within 2 minutes the splash becomes an error
+screen with the reason and how to reach the device (IP or hotspot name/password, console
+commands); it keeps retrying. HDMI shows the Plymouth theme `lyra` and then the normal login
+prompt with the Wi-Fi/hotspot info. "Verbose boot" (Settings > System) removes the quiet
+tokens on the next boot.
+
+**Shutdown / update.** When lyra-screen is stopped it draws "Shutting down…" / "Restarting…"
+(from systemd's queued jobs) or, during an OTA install, "Updating…" with progress and "Do not
+unplug LYRA" (from `/run/lyra-update/status.json`; touch input is ignored during the install).
+
+**No panel.** lyra-screen has `ConditionPathExists=/dev/lyra-panel`: without the panel the unit
+is skipped (no crash loop, no log spam). Connecting the panel and rebooting starts it
+automatically (udev also pulls it in).
+
+**Idle clock.** After `idle_timeout_s` (Settings > Display: 30 s - 30 min, default 2 min, or
+Never) the clock screen appears: time, date, a now-playing line and a play/pause button. The
+first tap anywhere else only wakes the UI. Without NTP sync the time is shown dimmed with "Time
+not set". Timezone default Asia/Riyadh, changeable in Settings > Display (and the web UI).
+
+**Night mode.** Schedule (default 22:00-07:00) and "Night mode now" (until the end of the
+window). The whole UI gets a warm, dim, low-contrast filter; the clock screen turns black after
+`night_off_delay_s` (30 s) without touch. Never during a video, an update, the hotspot QR code or
+any open dialog.
+
+**Backlight.** On the GeeekPi 3.5" (piscreen) board the backlight is normally hard-wired on and
+the overlay exposes no `/sys/class/backlight` device (not yet checked on your unit: run
+`ls /sys/class/backlight`). LYRA detects this at runtime; without a device brightness is **emulated** (dark/dim
+colours; black frames still emit backlight light). If a controllable backlight is present,
+Settings > Display shows a Brightness row. LYRA never uses the touch/panel pins or GPIO 18/19
+(audio) for a PWM backlight hack.
+
+**Settings tabs.** Wi-Fi (now with Country) · Bluetooth · Display · System (Software update,
+Remote access (SSH), Verbose boot, Restart LYRA, Calibrate touch, Reboot, Shut down).
+
+**Hidden section.** Five taps on the Settings tab within 3 s open the video section (the first
+tap still opens Settings immediately). See docs/VIDEO.md. This is an easter egg, not access
+control.
+
 ## Hardware and pins
 
 `config.txt` gets (block `LYRA:screen`, from `pi/os/screen/config-txt-screen.snippet`):

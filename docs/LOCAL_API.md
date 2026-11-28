@@ -101,3 +101,22 @@ Bluetooth errors: `409 device_busy` = "Speaker is busy — disconnect it from yo
 | POST | `/api/internal/library-changed` | `{}` → core triggers MPD `update`, refreshes queue (drops deleted, keeps position) |
 | POST | `/api/internal/command` | cloud `Command` object `{id,type,payload}` → `{status:"done"|"failed",error?}` (maps CommandType → player/audio actions; `sync_now` is handled by lyra-sync itself) |
 | GET | `/api/internal/report` | `{playback:…,audio:…}` in cloud `DeviceState` shape (lyra-sync merges storage/system/sync) |
+
+## v0.4 additions (lead)
+
+| Method & path | Body | Result |
+|---|---|---|
+| `POST /api/network/country` | `{country:"FR"}` (2 letters) | network status; lyra-net persists it and starts `lyra-apply@wifi-country` (regdomain + rfkill unblock) |
+| `GET /api/system` | – | `{timezone, ntp_synced, verbose_boot, ssh:{active, enabled, password_auth, keys, ip}, version, image_version}` |
+| `POST /api/system/timezone` | `{timezone:"Asia/Riyadh"}` (must exist in /usr/share/zoneinfo) | system state |
+| `POST /api/system/verbose-boot` | `{enabled:bool}` | system state (applies on next boot) |
+| `POST /api/system/ssh` | `{enabled:bool, password_auth?:bool, add_key?:"ssh-ed25519 AAAA…", clear_keys?:true}` | system state |
+| `GET /api/display` | – | `{idle_timeout_s, clock_24h, night_enabled, night_start, night_end, night_off_delay_s, night_now_until, brightness, backlight_control}` |
+| `PATCH /api/display` | any subset of the keys above (validated) | display settings |
+
+System changes are written as request files to `/var/lib/lyra/system-requests/<what>.json`
+and applied by the root oneshot `lyra-apply@<what>.service` (`python3 -m lyra.sys.apply`), which
+polkit lets user `lyra` start (and `lyra-net` only `@wifi-country`). A failed apply returns
+`502 apply_failed` with the reason. SSH is off by default; enabling it never enables password
+login unless `password_auth:true` is sent explicitly. Update endpoints: docs/UPDATES.md; video
+endpoints: docs/VIDEO.md.
