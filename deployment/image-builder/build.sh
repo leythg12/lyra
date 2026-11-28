@@ -84,7 +84,7 @@ SRC_STAGE="$PIGEN/stage-lyra/01-lyra/files/lyra-src"
 rm -rf "$SRC_STAGE"
 mkdir -p "$SRC_STAGE"
 (cd "$REPO" && tar --exclude='__pycache__' --exclude='*.pyc' --exclude='pi/tests' \
-    -cf - pi/lyra pi/os pi/scripts deployment/installation docs/OS.md docs/FIRST_BOOT.md docs/SCREEN.md docs/NETWORK.md) \
+    -cf - pi/lyra pi/os pi/scripts deployment/installation docs/OS.md docs/FIRST_BOOT.md docs/SCREEN.md docs/NETWORK.md docs/UPDATES.md docs/VIDEO.md) \
     | (cd "$SRC_STAGE" && tar -xf -)
 # Git on Windows/exFAT may not keep the executable bit; pi-gen silently SKIPS non-executable
 # NN-run.sh / prerun.sh, so set it explicitly. Also normalise CRLF line endings.
