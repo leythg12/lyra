@@ -10,7 +10,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "0.4.0"
 
 DEFAULT_SETTINGS: dict[str, object] = {
     "audio.output": "analog",            # "analog" | "bluetooth"

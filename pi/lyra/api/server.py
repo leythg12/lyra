@@ -81,6 +81,32 @@ CSP_HTML = ("default-src 'self'; img-src 'self' blob: data:; style-src 'self'; s
             "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; "
             "frame-ancestors 'none'")
 CSP_SVG = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+ROUTE_MODULES = ("routes_update", "routes_video", "routes_system")
+
+
+class BodyStream:
+    """Request body for streaming routes: ``read(n)`` returns at most the remaining bytes;
+    ``length`` is the declared Content-Length (already checked against the route's limit)."""
+
+    def __init__(self, rfile: Any, length: int):
+        self._f = rfile
+        self.length = length
+        self.remaining = length
+
+    def read(self, n: int = 65536) -> bytes:
+        if self.remaining <= 0:
+            return b""
+        data = self._f.read(min(n, self.remaining))
+        if not data:
+            raise ApiError(400, "bad_request", "incomplete request body")
+        self.remaining -= len(data)
+        return data
+
+    def drain(self) -> None:
+        while self.remaining > 0:
+            self.read()
+
+
 BT_STATUS = {"invalid_address": 422, "device_not_found": 404, "adapter_unavailable": 503,
              "pairing_failed": 409, "connection_failed": 409, "device_busy": 409}
 # Hotspot address (NetworkManager shared mode, lyra.net.nm.HOTSPOT_IP) and the OS connectivity
@@ -311,6 +337,27 @@ class LocalApi:
         route("POST", "/api/internal/command", self.h_internal_command)
         route("GET", "/api/internal/report", self.h_internal_report)
 
+        # Streaming routes (large uploads: videos, update bundles). The handler gets
+        # ``stream=BodyStream`` (file-like, exact Content-Length, max_bytes enforced) instead of a
+        # parsed JSON body. Same Host / X-Lyra-Local / PIN rules as every other route.
+        self._raw_limits: dict[Callable, int] = {}
+
+        def route_raw(method: str, pattern: str, fn: Callable, max_bytes: int) -> None:
+            R.append((method, re.compile("^" + pattern + "$"), fn))
+            self._raw_limits[fn] = int(max_bytes)
+
+        # Feature modules register their own endpoints (lyra.api.routes_update,
+        # lyra.api.routes_video, ...): register(api, route, route_raw).
+        import importlib
+        for modname in ROUTE_MODULES:
+            try:
+                mod = importlib.import_module(f"{__package__}.{modname}")
+            except ModuleNotFoundError as e:
+                if e.name and e.name.endswith(modname):
+                    continue
+                raise
+            mod.register(self, route, route_raw)
+
     # ---- dispatch ------------------------------------------------------------------------
     def host_allowed(self, host_header: str | None) -> bool:
         if not host_header:
@@ -329,12 +376,13 @@ class LocalApi:
         return h in ("localhost", "lyra", self.hostname) or h.endswith(".local") or h == f"{self.hostname}.local"
 
     def handle(self, method: str, raw_path: str, headers: Any, client_ip: str,
-               read_body: Callable[[], bytes], local_ip: str | None = None) -> Response:
+               read_body: Callable[[], bytes], local_ip: str | None = None,
+               open_stream: Callable[[int], "BodyStream"] | None = None) -> Response:
         try:
             captive = self.captive_redirect(method, raw_path, headers, local_ip)
             if captive is not None:
                 return captive
-            return self._handle(method, raw_path, headers, client_ip, read_body)
+            return self._handle(method, raw_path, headers, client_ip, read_body, open_stream)
         except ApiError as e:
             return error_response(e.status, e.code, e.message)
         except Exception as e:  # noqa: BLE001
@@ -469,7 +517,8 @@ class LocalApi:
         return None
 
     def _handle(self, method: str, raw_path: str, headers: Any, client_ip: str,
-                read_body: Callable[[], bytes]) -> Response:
+                read_body: Callable[[], bytes],
+                open_stream: Callable[[int], "BodyStream"] | None = None) -> Response:
         if len(raw_path) > 4096:
             raise ApiError(414, "bad_request", "URI too long")
         parts = urlsplit(raw_path)
@@ -508,6 +557,12 @@ class LocalApi:
             path_matched = True
             if m != match_method:
                 continue
+            query = {k: v[-1] for k, v in parse_qs(parts.query, keep_blank_values=True).items()}
+            if fn in self._raw_limits:
+                if open_stream is None:
+                    raise ApiError(400, "bad_request", "streaming body not available")
+                stream = open_stream(self._raw_limits[fn])
+                return fn(*mo.groups(), stream=stream, query=query, headers=headers)
             body: dict = {}
             if method in ("POST", "PUT", "PATCH", "DELETE"):
                 ctype = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
@@ -515,7 +570,6 @@ class LocalApi:
                 if raw.strip() and ctype != "application/json":
                     raise ApiError(415, "unsupported_media_type", "Content-Type must be application/json")
                 body = parse_json_body(raw)
-            query = {k: v[-1] for k, v in parse_qs(parts.query, keep_blank_values=True).items()}
             return fn(*mo.groups(), body=body, query=query) if mo.groups() else fn(body=body, query=query)
         if path_matched:
             raise ApiError(405, "bad_request", "method not allowed")
@@ -1120,8 +1174,25 @@ class _Handler(BaseHTTPRequestHandler):
             local_ip = self.connection.getsockname()[0]
         except (OSError, IndexError):
             local_ip = None
+        streams: list[BodyStream] = []
+
+        def open_stream(max_bytes: int) -> BodyStream:
+            if self.headers.get("Transfer-Encoding"):
+                raise ApiError(411, "bad_request", "chunked request bodies are not supported")
+            raw_len = (self.headers.get("Content-Length") or "").strip()
+            if not raw_len.isdigit():
+                raise ApiError(411, "bad_request", "Content-Length required")
+            n = int(raw_len)
+            if n > max_bytes:
+                raise ApiError(413, "payload_too_large", f"upload larger than {max_bytes} bytes")
+            s = BodyStream(self.rfile, n)
+            streams.append(s)
+            return s
+
         resp = api.handle(self.command, self.path, self.headers, self.client_address[0], read_body,
-                          local_ip=local_ip)
+                          local_ip=local_ip, open_stream=open_stream)
+        if streams:
+            self._body_consumed = all(s.remaining == 0 for s in streams)
         if not self._body_consumed:
             self.close_connection = True  # unread body left on the socket: do not reuse it
         self._send(resp)
