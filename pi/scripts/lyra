@@ -19,7 +19,7 @@ set -euo pipefail
 LYRA_PREFIX="${LYRA_PREFIX:-/opt/lyra}"
 LYRA_LIB="${LYRA_LIB:-/usr/local/lib/lyra}"
 LYRA_USER="${LYRA_USER:-lyra}"
-export PYTHONPATH="${LYRA_PREFIX}${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="${LYRA_PREFIX}/current${PYTHONPATH:+:$PYTHONPATH}"   # release layout (v0.4)
 export LYRA_CONFIG="${LYRA_CONFIG:-/etc/lyra/lyra.conf}"
 export PYTHONDONTWRITEBYTECODE=1
 
