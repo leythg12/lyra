@@ -99,6 +99,48 @@
         <button id="net-hs-pass" class="ghost">Change password</button>
       </div>
       <div id="net-qr" class="qrpair" hidden></div>
+      <div class="card-h"><h3>Wi-Fi country</h3><button id="net-country" class="ghost">Change</button></div>
+      <p id="net-countryinfo" class="muted small"></p>
+    </div>
+    <div class="card" id="upd-card">
+      <div class="card-h"><h2>Software update</h2><button id="upd-check" class="ghost">Check now</button></div>
+      <dl id="upd-stats" class="stats"></dl>
+      <div id="upd-progress" class="prog" hidden><div id="upd-bar"></div></div>
+      <p id="upd-msg" class="muted small"></p>
+      <pre id="upd-log" class="small changelog" hidden></pre>
+      <p class="muted small">Channel</p>
+      <div class="seg" id="upd-channel"><button data-c="stable">Stable</button><button data-c="beta">Beta</button></div>
+      <label class="chk"><input type="checkbox" id="upd-auto"> Install updates automatically (only while no music plays)</label>
+      <div class="btnrow">
+        <button id="upd-install" class="primary">Update now</button>
+        <button id="upd-rollback" class="ghost">Roll back</button>
+        <button id="upd-upload" class="ghost">Install from file…</button>
+      </div>
+      <input type="file" id="upd-file" accept=".tar.gz,.tgz,application/gzip" hidden>
+    </div>
+    <div class="card" id="disp-card">
+      <h2>Display</h2>
+      <div class="formgrid">
+        <label>Idle clock after <select id="disp-idle"><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option><option value="600">10 min</option><option value="1800">30 min</option><option value="0">Never</option></select></label>
+        <label>Clock <select id="disp-24"><option value="1">24-hour</option><option value="0">12-hour</option></select></label>
+        <label class="chk"><input type="checkbox" id="disp-night"> Night mode on a schedule</label>
+        <label>From <input type="time" id="disp-ns"></label>
+        <label>Until <input type="time" id="disp-ne"></label>
+        <label id="disp-bl-row">Brightness <input type="range" id="disp-bl" min="5" max="100" step="5"></label>
+        <label>Timezone <input type="text" id="sys-tz" list="sys-tzl" maxlength="40" spellcheck="false"></label>
+      </div>
+      <datalist id="sys-tzl"></datalist>
+      <p id="disp-note" class="muted small"></p>
+      <div class="btnrow"><button id="disp-nightnow" class="ghost">Night mode now</button><button id="disp-save" class="primary">Save</button></div>
+    </div>
+    <div class="card" id="sys-card">
+      <h2>System</h2>
+      <dl id="sys-stats" class="stats"></dl>
+      <div class="card-h"><h3>Remote access (SSH)</h3><button id="ssh-toggle" class="ghost">Turn on</button></div>
+      <p id="ssh-info" class="muted small"></p>
+      <label class="chk"><input type="checkbox" id="ssh-pw"> Allow password login (keys are safer)</label>
+      <div class="btnrow"><button id="ssh-addkey" class="ghost">Add public key…</button><button id="ssh-clear" class="ghost">Remove all keys</button></div>
+      <label class="chk"><input type="checkbox" id="sys-verbose"> Verbose boot (show the boot log, for debugging; next boot)</label>
     </div>
     <div class="card">
       <h2>LYRA Connect</h2>
@@ -135,5 +177,7 @@
 <div id="toast" class="toast" hidden></div>
 <script src="icons.js"></script>
 <script src="app.js"></script>
+<script src="system.js"></script>
+<script src="videos.js"></script>
 </body>
 </html>

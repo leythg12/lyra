@@ -89,4 +89,13 @@ h3{font-size:14px;margin:14px 0 6px;font-weight:600;color:var(--muted)}
 .dlg::backdrop{background:rgba(0,0,0,.6)}
 .fld{display:flex;flex-direction:column;gap:4px;margin:10px 0}
 .fld input{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
-.fld input:focus{outline:none;border-color:var(--accent)}
+.fld input:focus{outline:none;border-color:var(--accent)}/* v0.4: update progress, settings forms */
+.prog{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:10px 0}.prog[hidden]{display:none}
+.prog>div{height:100%;width:0;background:var(--accent);transition:width .3s}
+.changelog{white-space:pre-wrap;background:var(--bg2);border-radius:10px;padding:10px;max-height:160px;overflow:auto;color:var(--muted)}
+.formgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px 16px;margin:8px 0}
+.formgrid label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.formgrid label[hidden]{display:none}
+.formgrid select,.formgrid input[type=time],.formgrid input[type=text]{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;color:var(--fg)}
+.chk{display:flex!important;flex-direction:row!important;align-items:center;gap:8px;font-size:14px;margin:8px 0;color:var(--fg)}
+button:disabled{opacity:.4;cursor:default}

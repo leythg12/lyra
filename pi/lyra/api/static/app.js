@@ -414,6 +414,7 @@
     else if (n.state === "client") { icn = wifiIcon(n.signal); title = "Connected to " + (n.ssid || "Wi-Fi"); sub = "Signal " + (n.signal || "?") + "% · IP " + (n.ip || "–"); }
     else if (n.state === "connecting") { icn = "loader-circle"; title = "Connecting to " + ((n.joining && n.joining.ssid) || "Wi-Fi") + "…"; }
     else if (n.state === "off") { title = "Wi-Fi is off"; sub = "Music keeps playing offline"; }
+    else if (n.state === "radio_blocked" || n.state === "unavailable") { icn = "triangle-alert"; title = "Wi-Fi radio not working"; sub = n.radio_problem || ""; }
     st.append(el("div", { class: "th" + (n.state === "hotspot" || n.state === "client" ? " on" : "") }, ic(icn)),
       el("div", { class: "tx" }, el("b", { text: title }), el("span", { text: sub })));
     const lj = n.last_join;
@@ -427,7 +428,17 @@
     const row = (k, v) => dl.append(el("dt", { text: k }), el("dd", { text: v }));
     row("Name", hs.ssid || "–"); row("Address", "http://" + (hs.ip || "10.42.0.1") + "  ·  http://lyra.local");
     row("Status", hs.active ? "On" + (hs.clients != null ? " · " + hs.clients + " device(s)" : "") : "Off");
+    const cc = n.country || {};
+    $("net-countryinfo").textContent = "Country " + (cc.configured || "–") + (cc.kernel && cc.kernel !== cc.configured ? " (radio still uses " + cc.kernel + ")" : "") +
+      ". Decides which Wi-Fi channels LYRA may use.";
+    if (n.external_activation) st.append(el("p", { class: "muted small", text: "Another tool is connecting to " + n.external_activation + " - LYRA waits for it." }));
   }
+  $("net-country").onclick = act(async () => {
+    const v = await ask({ title: "Wi-Fi country", text: "Two letters, e.g. SA, AE, FR, US.", fields: [{ name: "c", label: "Country code", value: net && net.country ? net.country.configured : "", max: 2 }],
+      validate: (x) => /^[A-Za-z]{2}$/.test(x.c.trim()) ? null : "Enter a two-letter country code.", ok: "Set" });
+    if (!v) return;
+    net = await api("POST", "/api/network/country", { country: v.c.trim().toUpperCase() }); renderNet(); toast("Wi-Fi country set");
+  });
   function renderScan() {
     const list = $("net-list"); list.textContent = "";
     if (!netScan) return;
@@ -441,7 +452,7 @@
         await api("POST", "/api/network/forget", { uuid: w.uuid }); toast("Forgot " + w.ssid); scanNet();
       }) }, ic("trash-2")));
       const li = el("li", { class: w.in_use ? "cur" : "" }, el("div", { class: "th" }, ic(wifiIcon(w.signal))),
-        el("div", { class: "tx" }, el("b", { text: w.ssid }), el("span", { text: [w.in_use ? "connected" : null, w.saved ? "saved" : null, w.secured ? "secured" : "open", w.signal + "%"].filter(Boolean).join(" · ") })), btns);
+        el("div", { class: "tx" }, el("b", { text: w.ssid }), el("span", { text: [w.in_use ? "connected" : null, w.saved ? "saved" : null, w.security || (w.secured ? "secured" : "open"), (w.bands && w.bands.length ? w.bands.join("+") + " GHz" : null), w.signal + "%"].filter(Boolean).join(" · ") })), btns);
       if (!w.in_use) li.onclick = () => joinNet(w);
       list.append(li);
     });
@@ -512,5 +523,7 @@
   window.addEventListener("hashchange", () => { if (location.hash === "#device") loadNet().catch(() => {}); });
   if (location.hash === "#device") loadNet().catch(() => {});
 
+  // Shared helpers for system.js / videos.js (same page, same PIN handling).
+  window.lyraUI = { api, ask, toast, el, ic, act, mb, pin: () => pin };
   poll().then(route);
 })();
