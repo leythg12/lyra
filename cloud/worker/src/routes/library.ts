@@ -11,11 +11,12 @@ library.get("/stats", async (c) => {
   const uid = c.get("user").id;
   const db = c.env.DB;
   const onlineSince = new Date(Date.now() - ONLINE_WINDOW_MS).toISOString();
-  const [t, p, d, f] = await db.batch<Record<string, number | string>>([
+  const [t, p, d, f, v] = await db.batch<Record<string, number | string>>([
     db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size_bytes), 0) AS bytes FROM tracks WHERE user_id = ?1").bind(uid),
     db.prepare("SELECT COUNT(*) AS n FROM playlists WHERE user_id = ?1").bind(uid),
     db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN last_seen_at > ?2 THEN 1 ELSE 0 END), 0) AS online FROM devices WHERE user_id = ?1").bind(uid, onlineSince),
     db.prepare("SELECT format, COUNT(*) AS n, COALESCE(SUM(size_bytes), 0) AS bytes FROM tracks WHERE user_id = ?1 GROUP BY format").bind(uid),
+    db.prepare("SELECT COALESCE(SUM(size_bytes), 0) AS bytes FROM videos WHERE user_id = ?1").bind(uid),
   ]);
   const formats: LibraryStats["formats"] = {};
   const formatBytes: LibraryStats["format_bytes"] = {};
@@ -32,6 +33,7 @@ library.get("/stats", async (c) => {
     online_device_count: d.results[0].online as number,
     formats,
     format_bytes: formatBytes,
+    storage_bytes: (t.results[0].bytes as number) + (v.results[0].bytes as number),
   };
   return json(stats);
 });

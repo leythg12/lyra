@@ -1,0 +1,6 @@
+# LYRA -> /etc/udev/rules.d/90-lyra-panel.rules
+# The SPI touch panel's framebuffer (fbtft driver, e.g. fb_ili9486 from dtoverlay=piscreen) gets a
+# stable name /dev/lyra-panel, and its appearance starts the early boot logo. lyra-screen only
+# runs when this device exists (ConditionPathExists=/dev/lyra-panel), so a LYRA without a panel
+# never starts the touchscreen UI at all (field bug 7: no crash loop / log spam).
+SUBSYSTEM=="graphics", KERNEL=="fb[0-9]*", ATTR{name}=="fb_*", SYMLINK+="lyra-panel", GROUP="video", MODE="0660", TAG+="systemd", ENV{SYSTEMD_WANTS}+="lyra-splash.service lyra-screen.service"

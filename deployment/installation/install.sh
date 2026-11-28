@@ -4,6 +4,7 @@
 #   sudo ./deployment/installation/install.sh            # on a Pi, from a repo checkout
 #   install.sh --image --src /var/tmp/lyra-src           # inside the pi-gen chroot (image build)
 #   install.sh --update --src <dir>                      # used by update.sh
+#   install.sh --activate --src /opt/lyra/releases/<v>   # used by lyra-update (OTA): system files only
 #
 # Idempotent: safe to run again at any time. Never touches the contents of /var/lib/lyra
 # (music, database, device identity) beyond creating missing directories.
@@ -20,11 +21,13 @@
 #   --keep-kms         keep dtoverlay=vc4-kms-v3d enabled in config.txt
 #   --no-screen        do not enable the 3.5" SPI touchscreen (no piscreen overlay, lyra-screen disabled)
 #   --force            continue on an unsupported architecture / OS release
+#   --activate         OTA: install units/configs/polkit/udev/boot settings from a release dir
+#                      (layout lyra/ os/ scripts/ installation/); no apt, no code copy, no starts
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$(cd "$SCRIPT_DIR/../.." && pwd)"
-IMAGE=0 UPDATE=0 NO_APT=0 NO_START=0 FORCE=0 KEEP_KMS=0 NO_SCREEN=0
+IMAGE=0 UPDATE=0 NO_APT=0 NO_START=0 FORCE=0 KEEP_KMS=0 NO_SCREEN=0 ACTIVATE=0
 HOSTNAME_WANTED="lyra" KEEP_HOSTNAME=0
 LYRA_USER=lyra
 SCREEN_USER=lyra-screen
@@ -50,8 +53,9 @@ while [ $# -gt 0 ]; do
         --keep-hostname) KEEP_HOSTNAME=1 ;;
         --keep-kms) KEEP_KMS=1 ;;
         --no-screen) NO_SCREEN=1 ;;
+        --activate) ACTIVATE=1; NO_APT=1; NO_START=1; KEEP_HOSTNAME=1; UPDATE=1 ;;
         --force) FORCE=1 ;;
-        -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
     shift
@@ -60,7 +64,25 @@ done
 [ "$(id -u)" = 0 ] || die "run as root (sudo $0)"
 # --no-screen is remembered so update.sh (install.sh --update) keeps the touchscreen off.
 if [ "$UPDATE" = 1 ] && [ -f /etc/lyra/no-screen ]; then NO_SCREEN=1; fi
-[ -f "$SRC/pi/lyra/__init__.py" ] || die "LYRA sources not found in $SRC (use --src)"
+if [ "$ACTIVATE" = 1 ]; then
+    [ -f "$SRC/lyra/__init__.py" ] && [ -d "$SRC/os" ] || die "not a LYRA release directory: $SRC"
+else
+    [ -f "$SRC/pi/lyra/__init__.py" ] || die "LYRA sources not found in $SRC (use --src)"
+fi
+
+# resolve <repo-relative path>: real path in a repo checkout, or in a release dir (--activate)
+resolve() {
+    local p="$1"
+    if [ "$ACTIVATE" = 1 ]; then
+        case "$p" in
+            pi/os/*) p="os/${p#pi/os/}" ;;
+            pi/scripts/*) p="scripts/${p#pi/scripts/}" ;;
+            pi/lyra/*) p="lyra/${p#pi/lyra/}" ;;
+            deployment/installation/*) p="installation/${p#deployment/installation/}" ;;
+        esac
+    fi
+    printf '%s/%s' "$SRC" "$p"
+}
 
 # ---- platform checks ---------------------------------------------------------------------------
 check_platform() {
@@ -86,7 +108,8 @@ record() { mkdir -p "$(dirname "$MANIFEST")"; echo "$1" >> "$MANIFEST"; }
 
 # install_file <path relative to repo> <destination> <mode>   (source MUST exist)
 install_file() {
-    local src="$SRC/$1" dest="$2" mode="$3"
+    local src dest="$2" mode="$3"
+    src="$(resolve "$1")"
     [ -f "$src" ] || die "missing source file $1"
     mkdir -p "$(dirname "$dest")"
     if [ -f "$dest" ] && [ ! -f "$dest.lyra-orig" ] && ! grep -qxF "$dest" "$MANIFEST" 2>/dev/null; then
@@ -98,12 +121,13 @@ install_file() {
 
 # install_optional <path relative to repo> <destination> <mode>   (missing source = warning)
 install_optional() {
-    if [ -f "$SRC/$1" ]; then install_file "$@"; else warn "optional file $1 not found - skipped"; fi
+    if [ -f "$(resolve "$1")" ]; then install_file "$@"; else warn "optional file $1 not found - skipped"; fi
 }
 
 # install_config <path relative to repo> <destination>   (never overwrites local edits)
 install_config() {
-    local src="$SRC/$1" dest="$2"
+    local src dest="$2"
+    src="$(resolve "$1")"
     [ -f "$src" ] || die "missing source file $1"
     mkdir -p "$(dirname "$dest")"
     if [ -f "$dest" ]; then
@@ -156,7 +180,7 @@ set_block() {
 apt_packages() {
     if [ "$NO_APT" = 1 ]; then log "skipping apt (--no-apt)"; return 0; fi
     local pkgs extra="" p
-    pkgs="$(sed -e 's/#.*//' "$SRC/deployment/installation/packages.txt" | tr -s '[:space:]' ' ')"
+    pkgs="$(sed -e 's/#.*//' "$(resolve deployment/installation/packages.txt)" | tr -s '[:space:]' ' ')"
     if ! dpkg -s rpi-swap >/dev/null 2>&1; then extra="$extra systemd-zram-generator"; fi
     export DEBIAN_FRONTEND=noninteractive
     log "apt: installing $pkgs $extra"
@@ -239,21 +263,15 @@ state_dirs() {
 }
 
 install_code() {
+    # v0.4 layout (OTA): /opt/lyra/releases/<version>/{lyra,os,scripts,installation} and the
+    # atomic symlink /opt/lyra/current; every unit uses PYTHONPATH=/opt/lyra/current.
+    PYTHONPATH="$SRC/pi" python3 -m lyra.update.layout install-source --src "$SRC" --root "$PREFIX" \
+        || die "could not install the release tree"
     local version
-    version="$(sed -n 's/^VERSION *= *"\(.*\)"/\1/p' "$SRC/pi/lyra/config.py")"
-    mkdir -p "$PREFIX"
-    rm -rf "$PREFIX/lyra.new"
-    mkdir -p "$PREFIX/lyra.new"
-    (cd "$SRC/pi/lyra" && tar --exclude='__pycache__' --exclude='*.pyc' -cf - .) | (cd "$PREFIX/lyra.new" && tar -xf -)
-    rm -rf "$PREFIX/lyra.old"
-    if [ -d "$PREFIX/lyra" ]; then mv "$PREFIX/lyra" "$PREFIX/lyra.old"; fi
-    mv "$PREFIX/lyra.new" "$PREFIX/lyra"
-    rm -rf "$PREFIX/lyra.old"
-    chown -R root:root "$PREFIX/lyra"
-    find "$PREFIX/lyra" -type d -exec chmod 0755 {} +
-    find "$PREFIX/lyra" -type f -exec chmod 0644 {} +
-    # Pre-compile once (root-owned, read-only for the services, which run with PYTHONDONTWRITEBYTECODE).
-    python3 -m compileall -q "$PREFIX/lyra" >/dev/null || warn "compileall failed"
+    version="$(readlink "$PREFIX/current" | sed 's#.*/##')"
+    [ -n "$version" ] || die "$PREFIX/current missing after install-source"
+    # v0.3 installed the package directly as /opt/lyra/lyra: drop it, units no longer use it.
+    if [ -d "$PREFIX/lyra" ] && [ ! -L "$PREFIX/lyra" ]; then rm -rf "$PREFIX/lyra"; fi
     local rev=""
     if command -v git >/dev/null 2>&1 && [ -e "$SRC/.git" ]; then
         rev="$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || true)"
@@ -261,14 +279,15 @@ install_code() {
     echo "${version}${rev:+ ($rev)}" > "$PREFIX/VERSION"
     mkdir -p "$PREFIX/docs"
     local doc
-    for doc in OS.md FIRST_BOOT.md SCREEN.md NETWORK.md; do
+    for doc in OS.md FIRST_BOOT.md SCREEN.md NETWORK.md UPDATES.md VIDEO.md; do
         [ -f "$SRC/docs/$doc" ] && install -m 0644 "$SRC/docs/$doc" "$PREFIX/docs/$doc"
     done
-    log "installed LYRA $version to $PREFIX"
+    log "installed LYRA $version to $PREFIX/releases/$version (current)"
 }
 
 install_scripts() {
     install_file pi/scripts/lyra /usr/local/bin/lyra 0755
+    install_file pi/scripts/lyra-wifi /usr/local/bin/lyra-wifi 0755
     install_file pi/scripts/lyra-wifi-import "$LIBDIR/lyra-wifi-import" 0755
     install_file deployment/installation/update.sh "$LIBDIR/update.sh" 0755
     install_file deployment/installation/uninstall.sh "$LIBDIR/uninstall.sh" 0755
@@ -278,8 +297,14 @@ install_scripts() {
 install_units() {
     local u
     for u in lyra-firstboot.service lyra-core.service lyra-sync.service lyra-backup.service \
-             lyra-backup.timer lyra-wifi-import.service lyra-screen.service lyra-net.service; do
+             lyra-backup.timer lyra-wifi-import.service lyra-screen.service lyra-net.service \
+             lyra-splash.service lyra-apply@.service lyra-netplan-import.service; do
         install_file "pi/os/systemd/$u" "/etc/systemd/system/$u" 0644
+    done
+    # Units of the OTA updater and the video player (present from v0.4.0 on).
+    for u in lyra-update.service lyra-update-rollback.service lyra-update-check.service lyra-update-check.timer \
+             lyra-update-usb@.service lyra-video.service; do
+        install_optional "pi/os/systemd/$u" "/etc/systemd/system/$u" 0644
     done
     install_file pi/os/systemd/mpd.service.d/lyra.conf /etc/systemd/system/mpd.service.d/lyra.conf 0644
     install_file pi/os/systemd/tmp.mount.d/lyra.conf /etc/systemd/system/tmp.mount.d/lyra.conf 0644
@@ -306,7 +331,38 @@ install_configs() {
         warn "polkit not installed - the touchscreen cannot manage Wi-Fi or reboot (apt install polkitd)"
     fi
     install_file pi/os/dbus/lyra-bluetooth.conf /etc/dbus-1/system.d/lyra-bluetooth.conf 0644
+    # Touch panel: stable /dev/lyra-panel + early splash/lyra-screen start (field bug 7).
+    install_file pi/os/udev/90-lyra-panel.rules /etc/udev/rules.d/90-lyra-panel.rules 0644
+    # HDMI login prompt shows Wi-Fi / hotspot info written by lyra-net (field bug 6).
+    mkdir -p /etc/issue.d
+    ln -sfn /run/lyra-net/issue /etc/issue.d/lyra.issue
+    record /etc/issue.d/lyra.issue
+    install_splash
     mkdir -p /var/log/journal   # Storage=persistent
+}
+
+# Boot splash: pre-rendered panel image for lyra-splash.service + Plymouth theme for HDMI.
+install_splash() {
+    local pkgroot
+    if [ "$ACTIVATE" = 1 ]; then pkgroot="$SRC"; else pkgroot="$PREFIX/current"; fi
+    mkdir -p /usr/share/lyra /usr/share/plymouth/themes/lyra
+    if env PYTHONPATH="$pkgroot" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy PYGAME_HIDE_SUPPORT_PROMPT=1 \
+            python3 -m lyra.screen --render-splash /usr/share/lyra/splash-panel.rgb565 >/dev/null 2>&1 &&
+       env PYTHONPATH="$pkgroot" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy PYGAME_HIDE_SUPPORT_PROMPT=1 \
+            python3 -m lyra.screen --render-splash /usr/share/plymouth/themes/lyra/logo.png >/dev/null 2>&1; then
+        record /usr/share/lyra/splash-panel.rgb565
+        record /usr/share/plymouth/themes/lyra/logo.png
+    else
+        warn "could not render the boot splash (python3-pygame missing?) - boot shows no logo"
+    fi
+    install_file pi/os/plymouth/lyra/lyra.plymouth /usr/share/plymouth/themes/lyra/lyra.plymouth 0644
+    install_file pi/os/plymouth/lyra/lyra.script /usr/share/plymouth/themes/lyra/lyra.script 0644
+    if command -v plymouth-set-default-theme >/dev/null 2>&1; then
+        plymouth-set-default-theme lyra >/dev/null 2>&1 || warn "could not select the LYRA Plymouth theme"
+        if [ "$IMAGE" = 0 ] && ls "$BOOT"/initramfs* >/dev/null 2>&1 && command -v update-initramfs >/dev/null; then
+            update-initramfs -u >/dev/null 2>&1 || warn "update-initramfs failed (Plymouth theme applies from the root fs)"
+        fi
+    fi
 }
 
 # Audio / Bluetooth files, exactly as listed in pi/os/audio/INSTALL.md (owner: Agent 4).
@@ -316,17 +372,17 @@ install_audio() {
     install_file pi/os/audio/main.conf /etc/bluetooth/main.conf 0644
     install_file pi/os/audio/bluealsa-lyra.sh "$LIBDIR/bluealsa-lyra" 0755
     install_file pi/os/audio/systemd/bluealsa.service.d/lyra.conf /etc/systemd/system/bluealsa.service.d/lyra.conf 0644
-    AUDIO_SNIPPETS=("$SRC/pi/os/audio/config-txt-audio.snippet")
+    AUDIO_SNIPPETS=("$(resolve pi/os/audio/config-txt-audio.snippet)")
     [ -f "${AUDIO_SNIPPETS[0]}" ] || die "missing source file pi/os/audio/config-txt-audio.snippet"
 }
 
 boot_config() {
     local cfg="$BOOT/config.txt" cmd="$BOOT/cmdline.txt"
     if [ -f "$cfg" ]; then
-        set_block "$cfg" system "$SRC/pi/os/system/config-txt-lyra.snippet"
+        set_block "$cfg" system "$(resolve pi/os/system/config-txt-lyra.snippet)"
         if [ ${#AUDIO_SNIPPETS[@]} -gt 0 ]; then set_block "$cfg" audio "${AUDIO_SNIPPETS[@]}"; fi
         if [ "$NO_SCREEN" = 0 ]; then
-            set_block "$cfg" screen "$SRC/pi/os/screen/config-txt-screen.snippet"
+            set_block "$cfg" screen "$(resolve pi/os/screen/config-txt-screen.snippet)"
         else
             set_block "$cfg" screen   # empty block: removes a previously installed screen overlay
         fi
@@ -339,12 +395,15 @@ boot_config() {
         warn "$cfg not found - boot configuration skipped"
     fi
     if [ -f "$cmd" ]; then
-        local line tok changed=0
+        local line tok changed=0 quiet_file
         line="$(head -n1 "$cmd")"
+        quiet_file="$(resolve pi/os/system/cmdline-quiet.txt)"
+        # "Verbose boot" (Settings > System) keeps the full boot log: skip the quiet tokens.
+        if grep -qs '"verbose": *true' "$STATE/system-requests/boot-verbose.json"; then quiet_file=/dev/null; fi
         while read -r tok; do
             case "$tok" in ''|'#'*) continue ;; esac
             case " $line " in *" $tok "*) ;; *) line="$line $tok"; changed=1 ;; esac
-        done < "$SRC/pi/os/system/cmdline-additions.txt"
+        done < <(cat "$(resolve pi/os/system/cmdline-additions.txt)" "$quiet_file" 2>/dev/null)
         if [ "$changed" = 1 ]; then
             printf '%s\n' "$line" > "$cmd"
             REBOOT_NEEDED=1
@@ -352,7 +411,7 @@ boot_config() {
         fi
     fi
     if [ -d "$BOOT" ]; then
-        install -m 0644 "$SRC/pi/os/boot/lyra-wifi.txt.example" "$BOOT/lyra-wifi.txt.example"
+        install -m 0644 "$(resolve pi/os/boot/lyra-wifi.txt.example)" "$BOOT/lyra-wifi.txt.example"
         record "$BOOT/lyra-wifi.txt.example"
     fi
 }
@@ -403,10 +462,14 @@ configure_services() {
                 sysd disable "$unit" ;;
             *) warn "services.txt: unknown action '$action'" ;;
         esac
-    done < "$SRC/pi/os/system/services.txt"
+    done < "$(resolve pi/os/system/services.txt)"
 
-    for u in lyra-firstboot.service lyra-wifi-import.service lyra-net.service lyra-core.service lyra-sync.service lyra-backup.timer; do
+    for u in lyra-firstboot.service lyra-wifi-import.service lyra-netplan-import.service \
+             lyra-apply@wifi-country.service lyra-net.service lyra-core.service lyra-sync.service lyra-backup.timer; do
         sysd enable "$u"
+    done
+    for u in lyra-update.service lyra-update-check.timer lyra-video.service; do
+        if unit_exists "$u"; then sysd enable "$u"; fi
     done
     if [ "$NO_SCREEN" = 0 ]; then sysd enable lyra-screen.service; else sysd disable lyra-screen.service; fi
     if [ "$IMAGE" = 0 ]; then
@@ -417,6 +480,7 @@ configure_services() {
         systemctl reload-or-restart avahi-daemon >/dev/null 2>&1 || true
         systemctl reload NetworkManager >/dev/null 2>&1 || true
         systemctl reload dbus >/dev/null 2>&1 || true          # lyra-bluetooth.conf
+        udevadm control --reload >/dev/null 2>&1 || true        # 90-lyra-panel.rules
     fi
 }
 
@@ -450,12 +514,33 @@ image_safety_check() {
     done
     # Hotspot credentials are generated on each device's first boot - never baked into an image.
     for f in /var/lib/lyra-net/hotspot.json /var/lib/lyra-net/state.json \
-             /etc/NetworkManager/system-connections/lyra-hotspot.nmconnection; do
+             /etc/NetworkManager/system-connections/lyra-hotspot.nmconnection \
+             /var/lib/lyra-update/state.json; do
         [ ! -e "$f" ] || die "image mode: $f exists - refusing to build an image with hotspot credentials"
     done
 }
 
+activate_main() {
+    # OTA (lyra-update, as root): system files of the release in $SRC. Idempotent; the updater
+    # restarts the services and runs the health check afterwards.
+    check_platform
+    log "activating release $SRC"
+    if [ -f "$MANIFEST" ]; then sort -u "$MANIFEST" -o "$MANIFEST"; fi
+    create_user
+    state_dirs
+    install_scripts
+    install_units
+    install_configs
+    install_audio
+    boot_config
+    configure_services
+    systemctl daemon-reload || warn "daemon-reload failed"
+    sort -u "$MANIFEST" -o "$MANIFEST"
+    log "release activated${REBOOT_NEEDED:+ (boot configuration changed: reboot to apply)}"
+}
+
 main() {
+    if [ "$ACTIVATE" = 1 ]; then activate_main; return; fi
     check_platform
     if [ "$IMAGE" = 1 ]; then image_safety_check; fi
     log "installing LYRA from $SRC (image=$IMAGE update=$UPDATE boot=$BOOT)"

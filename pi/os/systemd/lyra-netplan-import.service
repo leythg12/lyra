@@ -1,0 +1,22 @@
+# Adopt Wi-Fi configured in Raspberry Pi Imager (cloud-init -> netplan) as LYRA's own
+# NetworkManager profile, before NetworkManager starts, and stop netplan from generating the
+# broken netplan-wlan0-<SSID> profile on every boot (field bug 3). Idempotent; docs/NETWORK.md.
+[Unit]
+Description=LYRA: adopt Wi-Fi from Raspberry Pi Imager / cloud-init
+DefaultDependencies=no
+After=local-fs.target cloud-init-local.service
+Before=NetworkManager.service network-pre.target lyra-net.service
+Wants=network-pre.target
+ConditionPathExistsGlob=|/etc/netplan/*.yaml
+ConditionPathExistsGlob=|/run/NetworkManager/system-connections/netplan-*.nmconnection
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -m lyra.net.importer
+Environment=PYTHONPATH=/opt/lyra/current
+Environment=PYTHONDONTWRITEBYTECODE=1
+StandardOutput=journal+console
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

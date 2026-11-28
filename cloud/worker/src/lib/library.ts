@@ -13,7 +13,7 @@ export const MAX_PLAYLIST_TRACKS = 5000;
 // Change log
 // ---------------------------------------------------------------------------------------------
 
-export function changeStmt(db: D1Database, userId: string, entity: "track" | "playlist", entityId: string, op: "upsert" | "delete", now: string): D1PreparedStatement {
+export function changeStmt(db: D1Database, userId: string, entity: "track" | "playlist" | "video", entityId: string, op: "upsert" | "delete", now: string): D1PreparedStatement {
   return db
     .prepare("INSERT INTO changes (user_id, entity, entity_id, op, created_at) VALUES (?1, ?2, ?3, ?4, ?5)")
     .bind(userId, entity, entityId, op, now);

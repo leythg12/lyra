@@ -39,6 +39,9 @@ MODES = ("auto", "client", "hotspot")
 BOOT_GRACE_S = 45.0          # wait for a known network after boot / after stopping the hotspot
 LOST_GRACE_S = 120.0         # connection lost this long -> hotspot (auto)
 IDLE_RETRY_S = 600.0         # hotspot without clients this long -> retry known networks (auto)
+EXTERNAL_GRACE_S = 120.0     # after an activation started outside LYRA (nmtui/nmcli) failed
+RADIO_FIX_INTERVAL_S = 60.0  # re-run the privileged radio/country fix at most this often
+DEFAULT_COUNTRY = "SA"
 PASSWORD_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"   # no 0/o/1/l/i: easy to type on a phone
 PASSWORD_LENGTH = 12
 
@@ -71,6 +74,31 @@ def wifi_qr_payload(ssid: str, password: str) -> str:
     def esc(s: str) -> str:
         return "".join("\\" + c if c in '\\;,:"' else c for c in s)
     return f"WIFI:T:WPA;S:{esc(ssid)};P:{esc(password)};;"
+
+
+def valid_country(cc: str) -> bool:
+    return isinstance(cc, str) and len(cc) == 2 and cc.isascii() and cc.isalpha() and cc.isupper() and cc != "00"
+
+
+def radio_problem(obs: Observation) -> str | None:
+    """Why Wi-Fi cannot work at all right now, or None."""
+    rf = obs.extra.get("rfkill") or {}
+    if rf.get("hard_blocked"):
+        return "Wi-Fi radio switched off by hardware (rfkill hard block)"
+    if rf.get("soft_blocked"):
+        return "Wi-Fi radio blocked (rfkill) - usually no Wi-Fi country set"
+    if not obs.device:
+        return "No Wi-Fi interface (wlan0 missing)" if rf.get("present") is False and "rfkill" in obs.extra \
+            else "Wi-Fi unavailable (wlan0 not found)"
+    if obs.device_state == "unmanaged":
+        return "wlan0 is not managed by NetworkManager"
+    if obs.device_state == "unavailable" and obs.radio_on:
+        return "Wi-Fi unavailable (driver/firmware not ready or radio blocked)"
+    return None
+
+
+def _no_system(argv: list[str]) -> None:
+    raise RuntimeError("no system runner configured")
 
 
 class NetError(Exception):
@@ -144,7 +172,8 @@ class _Join:
 
 class NetController:
     def __init__(self, nm: NM, store: Store, *, clock: Callable[[], float] = time.monotonic,
-                 threaded: bool = True, mac: str | None = None):
+                 threaded: bool = True, mac: str | None = None, default_country: str = DEFAULT_COUNTRY,
+                 system: Callable[[list[str]], None] | None = None, public_dir: Path | None = None):
         self.nm = nm
         self.store = store
         self.clock = clock
@@ -165,10 +194,29 @@ class NetController:
         self.last_obs: Observation | None = None
         self.last_error: str | None = None
         self._profile_ready = False
+        # Field bug 5: activations started outside LYRA (nmtui, nmcli) are left alone.
+        self.external_since: float | None = None
+        self.external_name: str | None = None
+        # Field bug 1: the radio can be rfkill-blocked (no WLAN country) or missing/unmanaged.
+        self.radio_problem: str | None = None
+        self._last_radio_fix = -1e9
+        cc = st.get("country")
+        if not (isinstance(cc, str) and valid_country(cc)):
+            # first boot: the netplan importer may already have taken Imager's country
+            try:
+                cc = (store.dir / "country").read_text(encoding="ascii").strip().upper()
+            except OSError:
+                cc = ""
+        self.country: str = cc if valid_country(cc) else default_country
+        self.system = system or _no_system
+        self.public_dir = public_dir
+        self._public_cache: tuple | None = None
+        self._write_country_file()
 
     # ---- persistence ------------------------------------------------------------------------
     def _persist(self) -> None:
-        self.store.save_state({"mode": self.mode, "last_scan": self.last_scan, "last_join": self.last_join})
+        self.store.save_state({"mode": self.mode, "last_scan": self.last_scan, "last_join": self.last_join,
+                               "country": self.country})
 
     # ---- hotspot primitives ----------------------------------------------------------------
     def _hotspot_up(self, obs: Observation) -> None:
@@ -230,10 +278,24 @@ class NetController:
                 self.last_error = str(e)
                 return
             self.last_obs = obs
-            if not obs.device or not obs.radio_on:
+            self.radio_problem = radio_problem(obs)
+            if self.radio_problem:
+                self._fix_radio(now)
+                self._write_public(obs)
+                return
+            if not obs.radio_on:
+                self._write_public(obs)
+                return
+            if self._external_activation(obs, now):
+                self._write_public(obs)
                 return
             if obs.client_connected:
                 self.was_connected, self.wait_since = True, None
+                self.manual_hotspot = False if self.external_name else self.manual_hotspot
+                if self.last_join and not self.last_join.get("ok"):
+                    # Field bug 4: a successful connection (by LYRA or anyone) clears old errors.
+                    self.last_join = None
+                    self._persist()
             elif self.was_connected and not obs.hotspot_active:
                 self.was_connected = False
                 self.wait_since, self.wait_limit = now, LOST_GRACE_S
@@ -248,6 +310,117 @@ class NetController:
             except NmError as e:
                 self.last_error = str(e)
                 log.warning("hotspot change failed: %s", e)
+            self._write_public(self.last_obs or obs)
+
+    def _external_activation(self, obs: Observation, now: float) -> bool:
+        """True while LYRA must keep its hands off wlan0 because someone else (nmtui, nmcli, a
+        script) is activating a client connection. A successful external activation is adopted:
+        the profile is simply a known network from then on, and hotspot-only mode switches to
+        Auto so LYRA does not tear the new connection down again."""
+        if self.joining:
+            return False
+        connecting = obs.device_state in ("connecting", "prepare", "config", "need-auth", "ip-config",
+                                          "ip-check", "secondaries") and not obs.hotspot_active
+        if connecting:
+            if self.external_since is None:
+                log.info("Wi-Fi activation of %r started outside LYRA - not interfering", obs.active_name)
+            self.external_since, self.external_name = now, obs.active_name
+            return True
+        if self.external_since is None:
+            return False
+        if obs.client_connected:
+            log.info("adopted externally activated network %r", obs.active_name)
+            if self.mode == "hotspot":
+                self.mode = "auto"
+                self._persist()
+            self.manual_hotspot = False
+            self.external_since = self.external_name = None
+            return False
+        if now - self.external_since < EXTERNAL_GRACE_S:
+            return True                       # it failed: give the user time to retry before fallback
+        self.external_since = self.external_name = None
+        self.wait_since, self.wait_limit = now, BOOT_GRACE_S
+        return False
+
+    # ---- radio / country (field bug 1) --------------------------------------------------------
+    def _fix_radio(self, now: float) -> None:
+        if now - self._last_radio_fix < RADIO_FIX_INTERVAL_S:
+            return
+        self._last_radio_fix = now
+        log.warning("%s - requesting the privileged radio/country fix", self.radio_problem)
+        try:
+            self.system(["systemctl", "start", "--no-block", "lyra-apply@wifi-country.service"])
+        except Exception as e:  # noqa: BLE001
+            log.error("could not start lyra-apply@wifi-country: %s", e)
+
+    def _write_country_file(self, user_set: bool = False) -> None:
+        """``<state>/country`` is read by the root helper ``lyra-apply@wifi-country`` (atomic
+        replace: the file may have been created by root during the first-boot import)."""
+        try:
+            tmp = self.store.dir / ".country.tmp"
+            tmp.write_text(self.country + "\n", encoding="ascii")
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, self.store.dir / "country")
+            if user_set:
+                (self.store.dir / "country.user-set").write_text("1\n", encoding="ascii")
+        except OSError as e:
+            log.warning("could not write the country file: %s", e)
+
+    def set_country(self, country: str) -> dict:
+        cc = (country or "").strip().upper()
+        if not valid_country(cc):
+            raise NetError("Country must be a two-letter ISO 3166 code, e.g. SA, FR, US", "validation_failed")
+        with self.lock:
+            self.country = cc
+            self._persist()
+            self._write_country_file(user_set=True)
+            self._last_radio_fix = -1e9
+        try:
+            self.system(["systemctl", "start", "--no-block", "lyra-apply@wifi-country.service"])
+        except Exception as e:  # noqa: BLE001
+            raise NetError(f"could not apply the country: {e}", "unavailable") from None
+        return self.status()
+
+    # ---- console / splash information (field bug 6) ------------------------------------------
+    def _write_public(self, obs: Observation | None) -> None:
+        """``<public_dir>/issue`` (shown by the HDMI login prompt via /etc/issue.d) and
+        ``status.json`` (boot splash / error screen). They contain the hotspot password: the
+        device's own console and screen are trusted, like the password printed on a router."""
+        if self.public_dir is None or obs is None:
+            return
+        hs_on = obs.hotspot_active
+        ip = HOTSPOT_IP if hs_on else (self.nm.ip_address(obs.device) if obs.client_connected else None)
+        key = (hs_on, obs.client_connected, obs.active_name, ip, self.radio_problem, self.creds["ssid"],
+               self.creds["password"], self.mode)
+        if key == self._public_cache:
+            return
+        self._public_cache = key
+        lines = ["", "  LYRA music player"]
+        if self.radio_problem:
+            lines.append(f"  Wi-Fi: {self.radio_problem}")
+        elif hs_on:
+            lines += [f"  Hotspot: {self.creds['ssid']}   password: {self.creds['password']}",
+                      f"  Open:    http://{HOTSPOT_IP}/  (or http://lyra.local/)"]
+        elif obs.client_connected:
+            lines += [f"  Wi-Fi: {obs.active_name}", f"  Open:  http://{ip or 'lyra.local'}/  (or http://lyra.local/)"]
+        else:
+            lines.append("  Wi-Fi: not connected")
+        lines += ["  Console tool: lyra-wifi status | scan | join <ssid> | hotspot show", "", ""]
+        data = {"state": "radio_blocked" if self.radio_problem else "hotspot" if hs_on else
+                "client" if obs.client_connected else "disconnected",
+                "radio_problem": self.radio_problem, "ssid": obs.active_name if obs.client_connected else None,
+                "ip": ip, "mode": self.mode,
+                "hotspot": {"active": hs_on, "ssid": self.creds["ssid"], "password": self.creds["password"],
+                            "url": f"http://{HOTSPOT_IP}/"}}
+        try:
+            self.public_dir.mkdir(parents=True, exist_ok=True)
+            for name, text in (("issue", "\n".join(lines)), ("status.json", json.dumps(data))):
+                tmp = self.public_dir / f".{name}.tmp"
+                tmp.write_text(text, encoding="utf-8")
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, self.public_dir / name)
+        except OSError as e:
+            log.debug("could not write public status: %s", e)
 
     # ---- commands ---------------------------------------------------------------------------
     def set_mode(self, mode: str) -> dict:
@@ -317,10 +490,10 @@ class NetController:
                 return {**self.last_scan, "cached": True,
                         "reason": "Scanning is not possible while the hotspot is on - showing the last scan"}
             try:
-                self.nm.rescan()
+                nets = self.nm.scan_results(rescan=True)        # waits for the scan to finish
             except NmError as e:
-                log.info("rescan refused: %s", e)
-            nets = self.nm.scan_results()
+                log.info("rescan refused (%s) - using NetworkManager's current list", e)
+                nets = self.nm.scan_results()
             saved = {s["ssid"]: s["uuid"] for s in self._saved()}
             for n in nets:
                 if n.ssid in saved:
@@ -357,6 +530,7 @@ class NetController:
             obs = self.nm.observe()
             self.joining = _Join(ssid, self.clock(), obs.hotspot_active)
             self.manual_hotspot = False
+            self.last_join = None             # a new attempt replaces the previous result
         drops = self.joining.had_hotspot
         if self.threaded:
             threading.Thread(target=self._join_worker, args=(ssid, password, uuid, obs), name="lyra-net-join",
@@ -377,7 +551,9 @@ class NetController:
             if uuid:
                 self.nm.connect_saved(uuid)
             else:
-                self.nm.connect_new(ssid, password, obs.device)
+                scanned = next((n for n in self.last_scan.get("networks", []) if n.get("ssid") == ssid), None)
+                security = scanned.get("security", "") if scanned else None
+                self.nm.connect_new(ssid, password, obs.device, security=security, hidden=scanned is None)
             ok = True
         except NmError as e:
             error = str(e)
@@ -429,6 +605,9 @@ class NetController:
                     ssid = obs.active_name
             elif obs.hotspot_active:
                 state = "hotspot"
+            elif self.radio_problem or radio_problem(obs):
+                state = "radio_blocked" if (obs.extra.get("rfkill") or {}).get("soft_blocked") or \
+                    (obs.extra.get("rfkill") or {}).get("hard_blocked") else "unavailable"
             elif self.joining or obs.device_state == "connecting":
                 state = "connecting"
             elif not obs.radio_on:
@@ -450,11 +629,28 @@ class NetController:
                 "hotspot_fallback_in_s": fallback_in,
                 "joining": ({"ssid": self.joining.ssid, "seconds": int(self.clock() - self.joining.started)}
                             if self.joining else None),
-                "last_join": self.last_join,
+                "last_join": self._visible_last_join(obs),
                 "last_scan_at": self.last_scan.get("at"),
-                "saved": [{"ssid": s["ssid"], "uuid": s["uuid"]} for s in self._saved()],
+                "saved": [{"ssid": s["ssid"], "uuid": s["uuid"], "origin": s.get("origin", "nm")}
+                          for s in self._saved()],
                 "error": self.last_error,
+                "radio": obs.extra.get("rfkill"),
+                "radio_problem": self.radio_problem,
+                "country": {"configured": self.country, "kernel": self.nm.regdomain()},
+                "external_activation": self.external_name if self.external_since is not None else None,
             }
+
+    def _visible_last_join(self, obs: Observation) -> dict | None:
+        """The last attempt as the UI should describe it now: errors vanish once connected, and
+        "the hotspot is back" is only claimed while the hotspot really is on."""
+        lj = self.last_join
+        if not lj:
+            return None
+        if not lj.get("ok") and obs.client_connected:
+            return None
+        lj = dict(lj)
+        lj["fell_back_to_hotspot"] = bool(lj.get("fell_back_to_hotspot")) and obs.hotspot_active
+        return lj
 
     def handle(self, op: str, args: dict[str, Any]) -> Any:
         """Socket protocol entry point (lyra.net.server)."""
@@ -462,12 +658,14 @@ class NetController:
             "status": self.status, "scan": self.scan, "join": self.join, "forget": self.forget,
             "set_mode": self.set_mode, "hotspot_start": self.start_hotspot, "hotspot_stop": self.stop_hotspot,
             "hotspot_config": self.configure_hotspot, "hotspot_reveal": self.reveal, "radio": self.set_radio,
+            "set_country": self.set_country,
         }
         fn = ops.get(op)
         if fn is None:
             raise NetError(f"unknown operation {op!r}", "bad_request")
         allowed = {"join": {"ssid", "password", "uuid"}, "forget": {"uuid"}, "set_mode": {"mode"},
-                   "hotspot_config": {"ssid", "password"}, "radio": {"on"}}.get(op, set())
+                   "hotspot_config": {"ssid", "password"}, "radio": {"on"},
+                   "set_country": {"country"}}.get(op, set())
         extra = set(args) - allowed
         if extra:
             raise NetError(f"unexpected arguments: {sorted(extra)}", "validation_failed")

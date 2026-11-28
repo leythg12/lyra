@@ -35,9 +35,10 @@ ENABLE_CLOUD_INIT=1
 LOCALE_DEFAULT="${LYRA_LOCALE:-en_GB.UTF-8}"
 KEYBOARD_KEYMAP="${LYRA_KEYMAP:-gb}"
 KEYBOARD_LAYOUT="${LYRA_KEYBOARD_LAYOUT:-English (UK)}"
-TIMEZONE_DEFAULT="${LYRA_TIMEZONE:-Etc/UTC}"
-# WLAN country: leave unset for a generic image (set in Imager or in lyra-wifi.txt).
-if [ -n "${LYRA_WPA_COUNTRY:-}" ]; then WPA_COUNTRY="${LYRA_WPA_COUNTRY}"; fi
+TIMEZONE_DEFAULT="${LYRA_TIMEZONE:-Asia/Riyadh}"
+# WLAN country: SA by default so the Wi-Fi radio is not rfkill-blocked on first boot (field bug 1);
+# changeable in Settings > Wi-Fi, Imager, or LYRA_WPA_COUNTRY at build time.
+WPA_COUNTRY="${LYRA_WPA_COUNTRY:-SA}"
 
 DEPLOY_COMPRESSION="xz"
 COMPRESSION_LEVEL=6

@@ -11,7 +11,7 @@ User=lyra
 Group=lyra
 UMask=0077
 ExecStart=/usr/bin/python3 -m lyra.tools.backup
-Environment=PYTHONPATH=/opt/lyra
+Environment=PYTHONPATH=/opt/lyra/current
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=LYRA_CONFIG=/etc/lyra/lyra.conf
 Nice=15

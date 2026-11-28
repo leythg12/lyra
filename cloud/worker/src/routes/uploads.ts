@@ -1,21 +1,24 @@
-import { ALLOWED_EXTENSIONS, UPLOAD_PART_SIZE, type TrackMetadata, type UploadPartRecord } from "@lyra/api-types";
+import { ALLOWED_EXTENSIONS, type TrackMetadata } from "@lyra/api-types";
 import { Hono } from "hono";
-import { maxUploadBytes, presignedMode, type AppEnv, type Env } from "../env";
+import { maxUploadBytes, type AppEnv } from "../env";
 import { newId } from "../lib/crypto";
 import { ApiError, json, noContent, readJson } from "../lib/http";
 import { changeStmt, refreshSmartPlaylists } from "../lib/library";
 import type { TrackRow, UploadRow } from "../lib/rows";
 import { trackOut, uploadOut } from "../lib/serialize";
 import { FORMAT_MIME, sniffAudio } from "../lib/sniff";
-import { DAY, isoIn, nowIso } from "../lib/time";
-import { buildPartUrls, expectedPartSize, verifyPartToken } from "../lib/uploads";
+import { nowIso } from "../lib/time";
+import {
+  abortUpload, assertPending, buildPartUrls, completeMultipart, createUploadRow, expectedPartSize, getUploadOf, partNumberParam,
+  recordPart, rejectCompletedUpload, requireAllParts, uploadParts, verifyPartToken,
+} from "../lib/uploads";
 import { fail, isObject, nullableInt, nullableString, reqInt, reqString, SHA256_RE } from "../lib/validate";
 
 export const uploads = new Hono<AppEnv>();
 /** Binding-mode part data route: authenticated by the HMAC token in the URL, not by the cookie. */
 export const uploadData = new Hono<AppEnv>();
 
-export const UPLOAD_TTL_MS = 7 * DAY;
+export { abortUpload, UPLOAD_TTL_MS } from "../lib/uploads";
 const SNIFF_BYTES = 64 * 1024;
 
 function extOf(filename: string): string {
@@ -42,28 +45,8 @@ function validateMetadata(v: unknown, filename: string): TrackMetadata {
   };
 }
 
-async function getUpload(db: D1Database, userId: string, id: string): Promise<UploadRow> {
-  const u = await db.prepare("SELECT * FROM uploads WHERE id = ?1 AND user_id = ?2").bind(id, userId).first<UploadRow>();
-  if (!u) throw new ApiError("not_found", "Upload not found");
-  return u;
-}
-
-async function uploadParts(db: D1Database, id: string): Promise<UploadPartRecord[]> {
-  const r = await db.prepare("SELECT part_number, etag, size_bytes FROM upload_parts WHERE upload_id = ?1 ORDER BY part_number").bind(id).all<UploadPartRecord>();
-  return r.results;
-}
-
-function assertPending(u: UploadRow): void {
-  if (u.status !== "pending") throw new ApiError("conflict", `Upload is ${u.status}`);
-  if (Date.parse(u.expires_at) <= Date.now()) throw new ApiError("conflict", "Upload has expired");
-}
-
-function partNumberParam(raw: string, u: UploadRow): number {
-  if (!/^\d{1,5}$/.test(raw)) throw new ApiError("bad_request", "Invalid part number");
-  const n = Number(raw);
-  if (n < 1 || n > u.part_count) fail(`part_number must be 1..${u.part_count}`);
-  return n;
-}
+/** Music uploads only: video uploads (kind = 'video') live under /api/v1/videos/uploads. */
+const getUpload = (db: D1Database, userId: string, id: string) => getUploadOf(db, userId, id, "track");
 
 uploads.post("/", async (c) => {
   const user = c.get("user");
@@ -84,44 +67,16 @@ uploads.post("/", async (c) => {
   if (existing && existing.status === "ready") return json({ duplicate: true, track: trackOut(existing) }, 200);
 
   const pending = await env.DB
-    .prepare("SELECT * FROM uploads WHERE user_id = ?1 AND sha256 = ?2 AND status = 'pending' AND expires_at > ?3 AND size_bytes = ?4 ORDER BY created_at DESC LIMIT 1")
+    .prepare("SELECT * FROM uploads WHERE user_id = ?1 AND sha256 = ?2 AND status = 'pending' AND expires_at > ?3 AND size_bytes = ?4 AND kind = 'track' ORDER BY created_at DESC LIMIT 1")
     .bind(user.id, sha, nowIso(), size)
     .first<UploadRow>();
   if (pending) return json({ duplicate: false, upload: uploadOut(pending, await uploadParts(env.DB, pending.id)) }, 200);
 
   const ext = extOf(filename);
-  const key = `u/${user.id}/t/${sha}.${ext}`;
-  const mime = FORMAT_MIME[ext] ?? "application/octet-stream";
-  const mpu = await env.MUSIC.createMultipartUpload(key, { httpMetadata: { contentType: mime }, customMetadata: { sha256: sha } });
-  const now = nowIso();
-  const row: UploadRow = {
-    id: newId("upl"),
-    user_id: user.id,
-    filename,
-    size_bytes: size,
-    mime,
-    sha256: sha,
-    format,
-    metadata: JSON.stringify(metadata),
-    r2_key: key,
-    r2_upload_id: mpu.uploadId,
-    part_size: UPLOAD_PART_SIZE,
-    part_count: Math.max(1, Math.ceil(size / UPLOAD_PART_SIZE)),
-    status: "pending",
-    mode: presignedMode(env) ? "presigned" : "binding",
-    track_id: null,
-    created_at: now,
-    expires_at: isoIn(UPLOAD_TTL_MS),
-  };
-  await env.DB
-    .prepare(
-      `INSERT INTO uploads (id, user_id, filename, size_bytes, mime, sha256, format, metadata, r2_key, r2_upload_id,
-        part_size, part_count, status, mode, track_id, created_at, expires_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL, ?15, ?16)`,
-    )
-    .bind(row.id, row.user_id, row.filename, row.size_bytes, row.mime, row.sha256, row.format, row.metadata, row.r2_key,
-      row.r2_upload_id, row.part_size, row.part_count, row.status, row.mode, row.created_at, row.expires_at)
-    .run();
+  const row = await createUploadRow(env, {
+    userId: user.id, kind: "track", filename, size, mime: FORMAT_MIME[ext] ?? "application/octet-stream", sha256: sha, format,
+    metadata: JSON.stringify(metadata), key: `u/${user.id}/t/${sha}.${ext}`,
+  });
   return json({ duplicate: false, upload: uploadOut(row, []) }, 201);
 });
 
@@ -154,16 +109,6 @@ uploads.post("/:id/parts/:n", async (c) => {
   return noContent();
 });
 
-function recordPart(db: D1Database, uploadId: string, n: number, etag: string, size: number): Promise<D1Result> {
-  return db
-    .prepare(
-      `INSERT INTO upload_parts (upload_id, part_number, etag, size_bytes) VALUES (?1, ?2, ?3, ?4)
-       ON CONFLICT (upload_id, part_number) DO UPDATE SET etag = excluded.etag, size_bytes = excluded.size_bytes`,
-    )
-    .bind(uploadId, n, etag, size)
-    .run();
-}
-
 uploads.post("/:id/complete", async (c) => {
   const user = c.get("user");
   const env = c.env;
@@ -173,32 +118,15 @@ uploads.post("/:id/complete", async (c) => {
     if (t) return json({ track: trackOut(t) });
   }
   assertPending(u);
-  const parts = await uploadParts(env.DB, u.id);
-  const have = new Set(parts.map((p) => p.part_number));
-  const missing: number[] = [];
-  for (let n = 1; n <= u.part_count; n++) if (!have.has(n)) missing.push(n);
-  if (missing.length) fail(`Missing parts: ${missing.slice(0, 20).join(", ")}${missing.length > 20 ? "…" : ""}`);
-
-  const mpu = env.MUSIC.resumeMultipartUpload(u.r2_key, u.r2_upload_id);
-  try {
-    await mpu.complete(parts.map((p) => ({ partNumber: p.part_number, etag: p.etag })));
-  } catch (e) {
-    throw new ApiError("conflict", `Storage rejected the multipart upload: ${String((e as Error).message ?? e).slice(0, 200)}`);
-  }
+  const parts = await requireAllParts(env.DB, u);
+  await completeMultipart(env, u, parts);
 
   // Validate size and magic bytes using a ranged read of the first 64 KiB (never the whole file).
   const head = await env.MUSIC.get(u.r2_key, { range: { offset: 0, length: SNIFF_BYTES } });
   const headBytes = head ? new Uint8Array(await head.arrayBuffer()) : new Uint8Array();
   const sniffed = sniffAudio(headBytes);
   const now = nowIso();
-  const reject = async (code: "unsupported_media_type" | "validation_failed", msg: string): Promise<never> => {
-    await env.MUSIC.delete(u.r2_key);
-    await env.DB.batch([
-      env.DB.prepare("UPDATE uploads SET status = 'aborted' WHERE id = ?1").bind(u.id),
-      env.DB.prepare("DELETE FROM upload_parts WHERE upload_id = ?1").bind(u.id),
-    ]);
-    throw new ApiError(code, msg);
-  };
+  const reject = (code: "unsupported_media_type" | "validation_failed", msg: string) => rejectCompletedUpload(env, u, code, msg);
   if (!head || head.size !== u.size_bytes) await reject("validation_failed", `Uploaded size ${head?.size ?? 0} does not match declared size ${u.size_bytes}`);
   if (sniffed !== u.format) await reject("unsupported_media_type", `File content is ${sniffed ?? "not a supported audio format"}, expected ${u.format}`);
 
@@ -252,18 +180,6 @@ uploads.delete("/:id", async (c) => {
   if (u.status === "pending") await abortUpload(c.env, u);
   return noContent();
 });
-
-export async function abortUpload(env: Env, u: UploadRow): Promise<void> {
-  try {
-    await env.MUSIC.resumeMultipartUpload(u.r2_key, u.r2_upload_id).abort();
-  } catch {
-    /* already gone */
-  }
-  await env.DB.batch([
-    env.DB.prepare("UPDATE uploads SET status = 'aborted' WHERE id = ?1 AND status = 'pending'").bind(u.id),
-    env.DB.prepare("DELETE FROM upload_parts WHERE upload_id = ?1").bind(u.id),
-  ]);
-}
 
 // PUT /api/v1/uploads/:id/parts/:n/data?token=…  (binding mode only)
 uploadData.put("/:id/parts/:n/data", async (c) => {

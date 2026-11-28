@@ -1,0 +1,7 @@
+#!/bin/sh
+# lyra-wifi - Wi-Fi and hotspot from the console (HDMI keyboard or SSH). See `lyra-wifi help`.
+# Talks to lyra-net's control socket (group lyra-net); re-runs itself with sudo when needed.
+if [ "$(id -u)" != 0 ] && [ ! -w /run/lyra-net/control.sock ] && command -v sudo >/dev/null 2>&1; then
+    exec sudo "$0" "$@"
+fi
+exec env PYTHONPATH=/opt/lyra/current PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m lyra.net.cli "$@"

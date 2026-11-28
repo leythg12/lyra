@@ -97,6 +97,38 @@ export interface UploadRow {
   track_id: string | null;
   created_at: string;
   expires_at: string;
+  /** v0.4 (migration 0003). */
+  kind: "track" | "video";
+  video_id: string | null;
+}
+
+export interface VideoRow {
+  id: string;
+  user_id: string;
+  title: string;
+  filename: string;
+  format: "mp4" | "mov" | "mkv" | "webm";
+  mime: string;
+  size_bytes: number;
+  sha256: string;
+  r2_key: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ReleaseRow {
+  version: string;
+  channel: "stable" | "beta";
+  sha256: string;
+  size_bytes: number;
+  r2_key: string;
+  min_compatible_version: string;
+  requires_reboot: number;
+  changelog: string;
+  published: number;
+  created_at: string;
+  updated_at: string;
+  published_at: string | null;
 }
 
 export interface CommandRow {

@@ -45,14 +45,19 @@ class FakeNM:
         self.autoconnect_delay = autoconnect_delay
         self.calls: list[tuple] = []
         self._n = 0
+        self.rf = {"present": True, "soft_blocked": False, "hard_blocked": False}
+        self.device = "wlan0"
+        self.device_state_override: str | None = None    # e.g. "connecting" (nmtui activation)
+        self.reg = "SA"
+        self.security: dict[str, str] = {}               # ssid -> scanned SECURITY string
 
     # helpers
     def _uuid(self):
         self._n += 1
         return f"00000000-0000-0000-0000-{self._n:012d}"
 
-    def save(self, ssid, psk):
-        p = {"name": ssid, "uuid": self._uuid(), "ssid": ssid, "psk": psk}
+    def save(self, ssid, psk, origin="nm", name=None):
+        p = {"name": name or ssid, "uuid": self._uuid(), "ssid": ssid, "psk": psk, "origin": origin}
         self.saved.append(p)
         return p
 
@@ -70,17 +75,29 @@ class FakeNM:
                 if p["ssid"] in self.visible and self.visible[p["ssid"]][1] == p["psk"]:
                     self.connected = p
                     break
+        rf = {"rfkill": dict(self.rf)}
+        if self.rf["soft_blocked"] or self.rf["hard_blocked"]:
+            return Observation(self.device, "unavailable", self.radio, extra=rf)
+        if not self.device:
+            return Observation(None, "unavailable", self.radio, extra=rf)
+        if self.device_state_override:
+            return Observation("wlan0", self.device_state_override, self.radio, "home-from-nmtui", "ext", extra=rf)
         if self.hotspot:
-            return Observation("wlan0", "connected", self.radio, HOTSPOT_PROFILE, "hot-uuid")
+            return Observation("wlan0", "connected", self.radio, HOTSPOT_PROFILE, "hot-uuid", extra=rf)
         if self.connected:
-            return Observation("wlan0", "connected", self.radio, self.connected["name"], self.connected["uuid"])
-        return Observation("wlan0", "disconnected", self.radio)
+            return Observation("wlan0", "connected", self.radio, self.connected["name"], self.connected["uuid"],
+                               extra=rf)
+        return Observation("wlan0", "disconnected", self.radio, extra=rf)
+
+    def regdomain(self):
+        return self.reg
 
     def station_count(self, device):
         return self.stations if self.hotspot else None
 
     def saved_wifi(self):
-        return [{"name": p["name"], "uuid": p["uuid"], "ssid": p["ssid"]} for p in self.saved]
+        return [{"name": p["name"], "uuid": p["uuid"], "ssid": p["ssid"], "origin": p.get("origin", "nm")}
+                for p in self.saved]
 
     def ensure_hotspot(self, ssid, password, device):
         self.calls.append(("ensure_hotspot", ssid, password))
@@ -104,8 +121,10 @@ class FakeNM:
         if self.hotspot:
             raise NmError("Scanning not allowed while in AP mode")
 
-    def scan_results(self):
-        return [Network(s, sig, "WPA2", in_use=bool(self.connected and self.connected["ssid"] == s))
+    def scan_results(self, rescan=False):
+        self.calls.append(("scan", rescan))
+        return [Network(s, sig, self.security.get(s, "WPA2"), in_use=bool(self.connected and self.connected["ssid"] == s),
+                        bands=["2.4", "5"])
                 for s, (sig, _psk) in sorted(self.visible.items())]
 
     def delete(self, uuid):
@@ -116,9 +135,16 @@ class FakeNM:
         p = next(p for p in self.saved if p["uuid"] == uuid)
         self._activate(p)
 
-    def connect_new(self, ssid, password, device):
-        p = self.save(ssid, password)          # nmcli creates the profile before activating it
+    def connect_new(self, ssid, password, device, security=None, hidden=False):
+        self.calls.append(("connect_new", ssid, security, hidden))
+        existing = next((p for p in self.saved if p["ssid"] == ssid and p.get("origin") != "netplan"), None)
+        if existing:                            # explicit profile updated in place (field bug 2)
+            existing["psk"] = password
+            p = existing
+        else:
+            p = self.save(ssid, password, origin="lyra")
         self._activate(p)
+        return p["uuid"]
 
     def _activate(self, p):
         self.clock.t += 20                       # activation takes a while

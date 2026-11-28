@@ -46,6 +46,7 @@ ALLOW_SIGNUP = "false"
 MAX_UPLOAD_BYTES = "1073741824"          # 1 GiB
 PUBLIC_URL = "https://music.leyth.dev"   # used for claim_url
 R2_BUCKET_NAME = "lyra-music"            # must equal bucket_name above (used for presigned URLs)
+VIDEO_MAX_BYTES = "4294967296"           # 4 GiB per video (v0.4)
 
 # --- Secrets (NEVER put them here; use `npx wrangler secret put <NAME>`) -----------------
 # R2_ACCOUNT_ID         Cloudflare account id (presigned upload mode)
@@ -55,6 +56,8 @@ R2_BUCKET_NAME = "lyra-music"            # must equal bucket_name above (used fo
 #      (part bodies are streamed through the Worker).
 # UPLOAD_TOKEN_SECRET   optional: HMAC key for binding-mode part URLs. When unset, a random key is
 #                       generated once and stored in D1 (table server_keys).
+# RELEASE_ADMIN_TOKEN   v0.4: bearer token for /api/v1/admin/* (OTA release publishing by
+#                       deployment/release.sh as $LYRA_RELEASE_TOKEN). Unset = admin API is 404.
 
 [observability]
 enabled = true

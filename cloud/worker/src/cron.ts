@@ -1,7 +1,7 @@
 import type { Env } from "./env";
 import type { UploadRow } from "./lib/rows";
 import { DAY, HOUR } from "./lib/time";
-import { abortUpload } from "./routes/uploads";
+import { abortUpload } from "./lib/uploads";
 import { COMMAND_TTL_MS } from "./routes/devices";
 
 export const CHANGE_RETENTION_MS = 90 * DAY;

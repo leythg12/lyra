@@ -90,6 +90,13 @@ export interface DeviceState {
     errors: string[];
   };
   errors: string[];
+  /** OTA status reported by lyra-update (v0.4, additive, optional). */
+  update?: {
+    current: string;
+    available?: string | null;
+    phase?: string;
+    channel?: "stable" | "beta";
+  } | null;
 }
 
 export interface Device {
@@ -173,6 +180,8 @@ export interface LibraryStats {
   device_count: number; online_device_count: number; formats: Partial<Record<AudioFormat, number>>;
   /** Total size_bytes per format (CR-WEB-1, additive). */
   format_bytes: Partial<Record<AudioFormat, number>>;
+  /** All stored bytes of the account (tracks + other media), v0.4 additive. */
+  storage_bytes?: number;
 }
 export interface ArtistSummary { artist: string; track_count: number; album_count: number }
 export interface AlbumSummary { album: string; artist: string; track_count: number; duration_ms: number; artwork_url: string | null; year: number | null }
@@ -227,6 +236,39 @@ export interface SyncChangesResponse {
   next_cursor?: string | null;
   tracks: SyncTrack[]; deleted_track_ids: string[];
   playlists: SyncPlaylist[]; deleted_playlist_ids: string[];
+  /** v0.4 (additive; older devices ignore them). */
+  videos?: SyncVideo[]; deleted_video_ids?: string[];
+}
+
+// ---- v0.4: videos (hidden section, see docs/API.md) ---------------------------------------
+export type VideoFormat = "mp4" | "mov" | "mkv" | "webm";
+export interface Video {
+  id: string; title: string; filename: string; format: VideoFormat; mime: string;
+  size_bytes: number; sha256: string; created_at: ISODate; updated_at: ISODate;
+}
+export type SyncVideo = Pick<Video, "id" | "title" | "filename" | "format" | "size_bytes" | "sha256" | "created_at" | "updated_at">;
+/** List items also say how many of the user's devices have synced past the video's last change. */
+export interface VideoListItem extends Video { sync: { devices: number; synced: number } }
+export interface VideoListResponse { items: VideoListItem[]; count: number; total_bytes: number; max_bytes: number }
+export interface CreateVideoUploadRequest { filename: string; size_bytes: number; sha256: string; mime?: string; title?: string }
+export type CreateVideoUploadResponse = { duplicate: true; video: Video } | { duplicate: false; upload: Upload };
+export interface VideoLockResponse { pin_enabled: boolean }
+export interface SetVideoPinRequest { pin: string | null; current_pin?: string }
+export const VIDEO_PIN_HEADER = "X-Lyra-Videos-Pin";
+export const VIDEO_EXTENSIONS: Record<string, VideoFormat> = { mp4: "mp4", m4v: "mp4", mov: "mov", mkv: "mkv", webm: "webm" };
+
+// ---- v0.4: OTA releases ----------------------------------------------------------------------
+export type ReleaseChannel = "stable" | "beta";
+export interface Release {
+  version: string; channel: ReleaseChannel; min_compatible_version: string; requires_reboot: boolean;
+  changelog: string; size_bytes: number; sha256: string; published_at: ISODate | null;
+  /** Device download path. */
+  url: string;
+}
+export interface LatestReleaseResponse { available: boolean; release: Release | null }
+export interface AdminRelease extends Omit<Release, "url"> { published: boolean; created_at: ISODate; updated_at: ISODate }
+export interface PublishReleaseRequest {
+  channel: ReleaseChannel; min_compatible_version: string; requires_reboot: boolean; changelog: string; sha256: string;
 }
 
 export const ID_PATTERN = {

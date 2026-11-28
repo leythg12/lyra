@@ -57,6 +57,9 @@ class NetworkControl:
     def set_mode(self, mode: str) -> dict:
         return self._call(self.api.network_action, "mode", mode=mode)
 
+    def set_country(self, country: str) -> dict:
+        return self._call(self.api.network_action, "country", country=country, timeout=30)
+
     def set_radio(self, on: bool) -> dict:
         return self._call(self.api.network_action, "radio", on=bool(on), timeout=30)
 

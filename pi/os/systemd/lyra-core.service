@@ -17,7 +17,7 @@ SupplementaryGroups=audio bluetooth lyra-net
 # '+' runs privileged (lyra cannot write /dev/rfkill); '-' = never block playback start on it.
 ExecStartPre=-+/usr/sbin/rfkill unblock bluetooth
 ExecStart=/usr/bin/python3 -m lyra.core
-Environment=PYTHONPATH=/opt/lyra
+Environment=PYTHONPATH=/opt/lyra/current
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
 Environment=LYRA_CONFIG=/etc/lyra/lyra.conf

@@ -1,0 +1,13 @@
+# Early boot logo on the SPI panel: writes the pre-rendered RGB565 image straight to the panel
+# framebuffer as soon as the display driver is up (started by udev, 90-lyra-panel.rules), long
+# before Python/LYRA run. lyra-screen takes over with the animated splash and status line.
+[Unit]
+Description=LYRA boot logo on the touchscreen
+DefaultDependencies=no
+After=local-fs.target
+ConditionPathExists=/dev/lyra-panel
+ConditionPathExists=/usr/share/lyra/splash-panel.rgb565
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'cat /usr/share/lyra/splash-panel.rgb565 > /dev/lyra-panel'

@@ -11,3 +11,7 @@ cgroup_memory=1
 #   - read-only root / overlayfs: SQLite (WAL), downloads and journald need a writable root.
 #   - removing console=serial0/tty1: harmless, keeps an emergency console.
 #   - `quiet`: kept as shipped by Raspberry Pi OS.
+#
+# The kernel console must never be drawn on the SPI touch panel: map every console to fb0
+# (the HDMI firmware framebuffer, always present thanks to hdmi_force_hotplug=1 in config.txt).
+fbcon=map:0

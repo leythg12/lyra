@@ -1225,7 +1225,7 @@ def _iso_ts(s: str | None) -> float:
 
 class Settings(Screen):
     name = "settings"
-    TABS = (("wifi", "Wi-Fi"), ("bt", "Bluetooth"), ("system", "System"))
+    TABS = (("wifi", "Wi-Fi"), ("bt", "Bluetooth"), ("display", "Display"), ("system", "System"))
 
     def __init__(self, app):
         super().__init__(app)
@@ -1332,6 +1332,19 @@ class Settings(Screen):
                 prog.finish(False, f"{lj.get('error') or 'Could not connect'}.{back}")
         self.app.task(work, done, lambda e: prog.finish(False, str(e)))
 
+    def edit_country(self) -> None:
+        from .extras import country_keyboard
+
+        def go(cc: str) -> None:
+            prog = Progress(f"Setting Wi-Fi country {cc}")
+            self.app.push_overlay(prog)
+
+            def done(st):
+                self.app.set_network(st)
+                prog.finish(True, f"Wi-Fi country {cc} (5 GHz channels follow the local rules)")
+            self.app.task(lambda: self.app.wifi.set_country(cc), done, lambda e: prog.finish(False, str(e)))
+        self.app.push_overlay(country_keyboard(self.app, go))
+
     def _wifi_toggle(self) -> None:
         on = not (self.net and self.net.get("radio_on"))
         self.app.task(lambda: self.app.wifi.set_radio(on), self.app.set_network,
@@ -1358,6 +1371,8 @@ class Settings(Screen):
             return "loader", f"Connecting to {j.get('ssid') or 'Wi-Fi'}…", "", True
         if state == "off":
             return "wifi-off", "Wi-Fi is off", "Music keeps playing offline", False
+        if state in ("radio_blocked", "unavailable"):
+            return "alert-triangle", "Wi-Fi radio not working", st.get("radio_problem") or "", False
         fb = st.get("hotspot_fallback_in_s")
         sub = f"Hotspot starts in {fb} s if no network connects" if fb else "No network connected"
         return "wifi-off", "Not connected", sub, True
@@ -1438,7 +1453,14 @@ class Settings(Screen):
             app.hit(r, on_tap=lambda k=key: self.set_tab(k))
         pygame.draw.line(s, LINE, (0, STATUS_H + HEADER_H), (W, STATUS_H + HEADER_H))
         body = pygame.Rect(0, STATUS_H + HEADER_H, W, NAV_Y - STATUS_H - HEADER_H)
-        {"wifi": self._draw_wifi, "bt": self._draw_bt, "system": self._draw_system}[self.tab](s, body)
+        {"wifi": self._draw_wifi, "bt": self._draw_bt, "display": self._draw_display,
+         "system": self._draw_system}[self.tab](s, body)
+
+    def _draw_display(self, s, body):
+        from .extras import DisplayTab
+        if not hasattr(self, "_display_tab"):
+            self._display_tab = DisplayTab(self)
+        self._display_tab.draw(s, body)
 
     def set_tab(self, key: str) -> None:
         self.tab = key
@@ -1478,11 +1500,14 @@ class Settings(Screen):
             s.blit(t, t.get_rect(center=r.center))
             app.hit(r, on_tap=lambda k=key: self.set_mode(k))
         y += 52
-        bw = (W - 30) // 2
+        bw = (W - 40) // 3
         _button(app, s, pygame.Rect(10, y, bw, 44), "Networks", lambda: app.push_overlay(NetworksPage(self)),
                 "secondary", 15, enabled=radio)
         _button(app, s, pygame.Rect(20 + bw, y, bw, 44), "Hotspot", lambda: app.push_overlay(HotspotPage(self)),
                 "secondary", 15, enabled=bool(self.net and self.net.get("available", True)))
+        cc = ((self.net or {}).get("country") or {}).get("configured") or "--"
+        _button(app, s, pygame.Rect(30 + 2 * bw, y, bw, 44), f"Country {cc}", self.edit_country, "secondary", 15,
+                enabled=bool(self.net and self.net.get("available", True)))
         lj = (self.net or {}).get("last_join")
         if lj and not lj.get("ok") and not (self.net or {}).get("joining"):
             msg = f"Last attempt: {lj.get('ssid')} - {lj.get('error') or 'failed'}"
@@ -1515,6 +1540,12 @@ class Settings(Screen):
         self.bt_list.draw(s, pygame.Rect(0, body.top + 102, W, body.bottom - body.top - 102))
 
     def _draw_system(self, s, body):
+        from .extras import SystemTab
+        if not hasattr(self, "_system_tab"):
+            self._system_tab = SystemTab(self)
+        self._system_tab.draw(s, body)
+
+    def _draw_system_v3(self, s, body):
         app, f = self.app, self.app.fonts
         st = app.status or {}
         dev = st.get("device") or {}
@@ -1596,6 +1627,22 @@ class App:
         self.screen = self.screens["now"]
         from .touch import GestureRecognizer
         self.gestures = GestureRecognizer()
+        from . import extras
+        from pathlib import Path as _P
+        self.boot_started = time.monotonic()
+        self.net_public_status = _P("/run/lyra-net/status.json")
+        self.update_status_path = _P("/run/lyra-update/status.json")
+        self.display_cfg: dict = {"idle_timeout_s": 120, "clock_24h": True, "night_enabled": True,
+                                  "night_start": "22:00", "night_end": "07:00", "night_off_delay_s": 30,
+                                  "night_now_until": None, "backlight_control": False}
+        self.system_cfg: dict = {}
+        self.update_cfg: dict = {}
+        self.update_state: dict = {}
+        self.video_active = False
+        self.settings_taps = extras.TapCounter()
+        self.last_core_error: str | None = None
+        self._fade_from: pygame.Surface | None = None
+        self._fade_t0 = 0.0
 
     # ---- threads ------------------------------------------------------------------------
     def start_poller(self) -> None:
@@ -1660,6 +1707,65 @@ class App:
 
     def ip_address(self) -> str | None:
         return local_ip()
+
+    def set_display(self, cfg: dict | None) -> None:
+        if isinstance(cfg, dict):
+            self.display_cfg.update(cfg)
+            self._dirty = True
+
+    def time_synced(self) -> bool:
+        """NTP synchronised at least once since boot (systemd-timesyncd marker), or the system
+        settings say so. Without it the clock is shown dimmed instead of a wrong time."""
+        from pathlib import Path as _P
+        return bool(self.system_cfg.get("ntp_synced")) or _P("/run/systemd/timesync/synchronized").exists()
+
+    def update_blocking(self) -> bool:
+        from . import extras
+        return self.update_state.get("phase") in extras.UPDATE_BLOCKING
+
+    def _refresh_settings(self) -> None:
+        self.task(lambda: self.api.get("/api/display"), self.set_display, lambda e: None)
+        self.task(lambda: self.api.get("/api/system"), lambda r: setattr(self, "system_cfg", r or {}), lambda e: None)
+        self.task(lambda: self.api.get("/api/update"), lambda r: setattr(self, "update_cfg", r or {}), lambda e: None)
+
+    def _read_update_state(self) -> None:
+        from . import extras
+        st = extras.read_json(self.update_status_path) or {}
+        if st != self.update_state:
+            self.update_state = st
+            self._dirty = True
+
+    def _videos(self):
+        try:
+            from . import videos
+            return videos
+        except ImportError:
+            return None
+
+    def open_hidden_videos(self) -> None:
+        v = self._videos()
+        if v is not None:
+            v.open_videos(self)
+
+    def final_frame(self) -> None:
+        """Last frame when lyra-screen stops: shutdown/reboot or update splash, never a frozen UI."""
+        from . import extras
+        reboot = poweroff = False
+        try:
+            jobs = subprocess.run(["systemctl", "list-jobs", "--no-legend"], capture_output=True, text=True,
+                                  timeout=3).stdout
+            reboot, poweroff = "reboot.target" in jobs, ("poweroff.target" in jobs or "halt.target" in jobs)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        self._read_update_state()
+        if self.update_state.get("phase") in extras.UPDATE_ACTIVE:
+            extras.draw_update(self, self.canvas, self.update_state)
+        elif reboot or poweroff:
+            extras.draw_shutdown(self, self.canvas, reboot)
+        else:
+            extras.draw_shutdown(self, self.canvas, True)
+        self.fb_surface.blit(self.canvas, (0, 0))
+        self.writer.push(self.fb_surface, force=True)
 
     def set_network(self, st: dict | None) -> None:
         """Latest /api/network status (status-bar icon, Settings > Wi-Fi)."""
@@ -1869,6 +1975,8 @@ class App:
         if self.asleep:
             if kind == "up":
                 self.asleep = False
+                from .extras import ClockOverlay
+                self.overlays = [o for o in self.overlays if not isinstance(o, ClockOverlay)]
                 self._dirty = True
                 self.poke()
             return
@@ -1887,6 +1995,13 @@ class App:
     def dispatch(self, g: Gesture) -> None:
         """Route a gesture to the hit regions of the last rendered frame."""
         self._dirty = True
+        if self.video_active:
+            v = self._videos()
+            if v is not None and g.kind == "tap":
+                v.forward_tap(self, g.start_x, g.start_y)
+            return
+        if self.update_blocking():
+            return
         if g.kind == "down":
             self._pressed = next((h for h in reversed(self.hits) if h.rect.collidepoint(g.x, g.y)), None)
             return
@@ -1971,6 +2086,11 @@ class App:
             s.blit(t, t.get_rect(midleft=(r.centerx - 14, r.centery)))
 
             def go(n=name):
+                if n == "settings" and self.settings_taps.tap():
+                    self.open_hidden_videos()           # 5 quick taps; the first one opened Settings
+                    return
+                if n != "settings":
+                    self.settings_taps.taps = []
                 if n == "library" and self.screen.name == "library":
                     lib = self.screens["library"]
                     while lib.back():
@@ -1979,20 +2099,16 @@ class App:
             self.hit(r, on_tap=go)
 
     def _draw_splash(self, s) -> None:
-        f = self.fonts
-        s.fill(BG)
-        t = f.render("LYRA", 44, TEXT, True)
-        s.blit(t, t.get_rect(center=(W // 2, H // 2 - 40)))
-        spinner(s, ACCENT, (W // 2 - 70, H // 2 + 22), 10, time.monotonic())
-        t2 = f.render("Connecting…", 18, TEXT2)
-        s.blit(t2, t2.get_rect(midleft=(W // 2 - 50, H // 2 + 22)))
-        msg = "Starting music services" if not self.ever_connected else "LYRA core restarting - retrying every 5 s"
-        t3 = f.render(msg, 13, TEXT3)
-        s.blit(t3, t3.get_rect(center=(W // 2, H // 2 + 60)))
+        from . import extras
+        extras.draw_boot(self, s)
 
     def render(self) -> pygame.Surface:
         s = self.canvas
         self.hits = []
+        if self.update_blocking():
+            from . import extras
+            extras.draw_update(self, s, self.update_state)
+            return s
         if not self.connected:
             self._draw_splash(s)
             cal = [o for o in self.overlays if isinstance(o, CalibrationOverlay)]
@@ -2010,7 +2126,8 @@ class App:
         if self.overlays:
             self.hits = []
             top = self.overlays[-1]
-            if not isinstance(top, (Keyboard, LetterPicker, CalibrationOverlay)):
+            from .extras import ClockOverlay
+            if not isinstance(top, (Keyboard, LetterPicker, CalibrationOverlay, ClockOverlay)):
                 shade = pygame.Surface((W, H), pygame.SRCALPHA)
                 shade.fill(SHADE)
                 s.blit(shade, (0, 0))
@@ -2027,18 +2144,43 @@ class App:
         return s
 
     def present(self, force: bool = False) -> None:
+        from . import extras
+        if self.video_active:
+            return                          # lyra-video owns the panel while a video plays
+        was_connected = self.connected
         if self.asleep:
             self.canvas.fill((0, 0, 0))
             self.hits = []
         else:
             self.render()
+            if (self.connected and not self.update_blocking() and extras.night_active(self.display_cfg)):
+                extras.apply_night(self.canvas)
+        if self._fade_from is not None:     # boot splash -> UI hand-over (~0.4 s cross-fade)
+            k = (time.monotonic() - self._fade_t0) / 0.4
+            if k >= 1:
+                self._fade_from = None
+            else:
+                frame = self.canvas.copy()
+                old = self._fade_from.copy()
+                old.set_alpha(int(255 * (1 - k)))
+                frame.blit(old, (0, 0))
+                self.fb_surface.blit(frame, (0, 0))
+                self.writer.push(self.fb_surface, force=force)
+                self._dirty = True
+                return
         self.fb_surface.blit(self.canvas, (0, 0))
         self.writer.push(self.fb_surface, force=force)
+        self._last_presented_connected = was_connected
 
     def _animating(self) -> bool:
-        if not self.connected or (self.overlays and self.overlays[-1].animating()):
+        if not self.connected or (self.overlays and self.overlays[-1].animating()) or self._fade_from is not None:
             return True
-        return False
+        return bool(self.update_state.get("phase") in ("downloading", "verifying", "installing", "restarting",
+                                                       "health_check", "rolling_back"))
+
+    def _blocks_idle(self) -> bool:
+        """Never dim/blank during video, update, the hotspot QR page or any dialog."""
+        return self.video_active or self.update_blocking() or bool(self.overlays) or not self.connected
 
     # ---- main loop ----------------------------------------------------------------------
     def run(self) -> None:
@@ -2049,6 +2191,9 @@ class App:
         last_tick = 0.0
         last_wifi = -1e9
         last_full = time.monotonic()
+        last_settings = -1e9
+        last_second = -1e9
+        connected_before = False
         self.present(force=True)
         while not self._stop.is_set():
             try:
@@ -2069,9 +2214,23 @@ class App:
             if now - last_wifi >= 10 and not self.asleep:      # status-bar network icon
                 last_wifi = now
                 self.task(self.wifi.status, self.set_network, lambda e: None)
-            if (self.idle_timeout_s and not self.asleep and not self.overlays
-                    and now - self._last_input > self.idle_timeout_s):
-                self.asleep, self._dirty = True, True
+            if self.connected and now - last_settings >= 60:
+                last_settings = now
+                self._refresh_settings()
+            if now - last_second >= 1.0:
+                last_second = now
+                self._read_update_state()
+                if self.video_active:
+                    v = self._videos()
+                    if v is not None:
+                        v.poll(self)
+                if not self.connected:
+                    self._dirty = True                    # boot status line / error screen
+            if self.connected and not connected_before:   # first answer from lyra-core: cross-fade
+                connected_before = True
+                self._fade_from = self.canvas.copy()
+                self._fade_t0 = now
+            self._idle_step(now)
             if now - last_tick >= INTERP_S:
                 last_tick = now
                 if not self.asleep and ((self.player or {}).get("state") == "playing" or self._toast
@@ -2087,6 +2246,21 @@ class App:
                     self.present(force=force)
                 except Exception:  # noqa: BLE001 - one bad frame must not kill the UI
                     log.exception("render failed")
+
+    def _idle_step(self, now: float) -> None:
+        from . import extras
+        timeout = self.display_cfg.get("idle_timeout_s", 0) or self.idle_timeout_s
+        top = self.overlays[-1] if self.overlays else None
+        if isinstance(top, extras.ClockOverlay):
+            if (not self.asleep and extras.night_active(self.display_cfg)
+                    and now - top.shown_at >= self.display_cfg.get("night_off_delay_s", 30)
+                    and now - self._last_input >= self.display_cfg.get("night_off_delay_s", 30)):
+                self.asleep, self._dirty = True, True      # night: clock goes dark
+            return
+        if self.asleep and (self.video_active or self.update_blocking()):
+            self.asleep, self._dirty = False, True
+        if timeout and not self.asleep and not self._blocks_idle() and now - self._last_input > timeout:
+            self.push_overlay(extras.ClockOverlay(self))
 
     def process_results(self) -> None:
         while True:

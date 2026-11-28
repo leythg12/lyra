@@ -1,5 +1,5 @@
-﻿import type { Command, Device, DeviceState, SyncReport, SyncTrack, Upload, UploadPartRecord, User } from "@lyra/api-types";
-import type { CommandRow, DeviceRow, SyncReportRow, TrackRow, UploadRow, UserRow } from "./rows";
+﻿import type { AdminRelease, Command, Device, DeviceState, Release, SyncReport, SyncTrack, SyncVideo, Upload, UploadPartRecord, User, Video } from "@lyra/api-types";
+import type { CommandRow, DeviceRow, ReleaseRow, SyncReportRow, TrackRow, UploadRow, UserRow, VideoRow } from "./rows";
 
 export const ONLINE_WINDOW_MS = 45_000;
 
@@ -119,4 +119,32 @@ export function uploadOut(u: UploadRow, parts: UploadPartRecord[]): Upload {
     expires_at: u.expires_at,
     created_at: u.created_at,
   };
+}
+
+export function videoOut(v: VideoRow): Video {
+  return {
+    id: v.id, title: v.title, filename: v.filename, format: v.format, mime: v.mime, size_bytes: v.size_bytes,
+    sha256: v.sha256, created_at: v.created_at, updated_at: v.updated_at,
+  };
+}
+
+/** Video as delivered in the device change feed (docs/V04_CONTRACTS.md "Videos"). */
+export function syncVideoOut(v: VideoRow): SyncVideo {
+  return {
+    id: v.id, title: v.title, filename: v.filename, format: v.format, size_bytes: v.size_bytes, sha256: v.sha256,
+    created_at: v.created_at, updated_at: v.updated_at,
+  };
+}
+
+export function releaseOut(r: ReleaseRow): Release {
+  return {
+    version: r.version, channel: r.channel, min_compatible_version: r.min_compatible_version, requires_reboot: r.requires_reboot === 1,
+    changelog: r.changelog, size_bytes: r.size_bytes, sha256: r.sha256, published_at: r.published_at,
+    url: `/api/v1/device/updates/${r.version}/bundle`,
+  };
+}
+
+export function adminReleaseOut(r: ReleaseRow): AdminRelease {
+  const { url: _url, ...rest } = releaseOut(r);
+  return { ...rest, published: r.published === 1, created_at: r.created_at, updated_at: r.updated_at };
 }

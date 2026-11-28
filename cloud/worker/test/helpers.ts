@@ -8,6 +8,7 @@ export const BASE = "http://lyra.test";
 const TABLES = [
   "playlist_tracks", "upload_parts", "uploads", "device_commands", "sync_reports", "play_history", "changes",
   "change_retention", "playlists", "tracks", "devices", "sessions", "users", "rate_limits", "server_keys",
+  "releases", "videos", "video_settings",
 ];
 
 /** Wipe all rows (schema stays) so each test starts from an empty instance. */
@@ -198,4 +199,44 @@ export async function claimedDevice(user: Client, name = "Living room"): Promise
   if (r.status !== 201) throw new Error(`register failed: ${JSON.stringify(r.body)}`);
   await user.json("/api/v1/devices/claim", { body: { claim_code: r.body.claim_code, name } }, 200);
   return d;
+}
+
+// ---- videos (v0.4) ---------------------------------------------------------------------------
+
+/** Minimal file that sniffs as the requested container, padded to `size` bytes. */
+export function videoFile(kind: "mp4" | "mov" | "mkv" | "webm" | "junk", size: number, seed = 0): Uint8Array {
+  const b = new Uint8Array(size);
+  for (let i = 0; i < size; i++) b[i] = (i * 13 + seed * 5 + 1) & 0xff;
+  const put = (off: number, s: string) => { for (let i = 0; i < s.length; i++) b[off + i] = s.charCodeAt(i); };
+  if (kind === "mp4" || kind === "mov") { b[0] = 0; b[1] = 0; b[2] = 0; b[3] = 0x18; put(4, kind === "mp4" ? "ftypisom" : "ftypqt  "); }
+  if (kind === "mkv" || kind === "webm") { b[0] = 0x1a; b[1] = 0x45; b[2] = 0xdf; b[3] = 0xa3; put(8, kind === "mkv" ? "matroska" : "webm"); }
+  if (kind === "junk") { b[0] = 0; b[4] = 0x7f; }
+  return b;
+}
+
+/** Full binding-mode video upload. Returns `{ status, body }` of the complete call (or create duplicate). */
+export async function uploadVideo(
+  c: Client,
+  opts: { filename?: string; data?: Uint8Array; title?: string; pin?: string; env?: Partial<Env> } = {},
+): Promise<{ status: number; body: any; upload?: any }> {
+  const data = opts.data ?? videoFile("mp4", 5000, Math.floor(Math.random() * 1e9));
+  const filename = opts.filename ?? `clip-${Math.random().toString(36).slice(2)}.mp4`;
+  const headers: Record<string, string> = opts.pin ? { "X-Lyra-Videos-Pin": opts.pin } : {};
+  const env = opts.env;
+  const created = await c.json("/api/v1/videos/uploads", { body: { filename, size_bytes: data.byteLength, sha256: await sha256(data), title: opts.title }, headers, env });
+  if (created.error) return { status: 0, body: created };
+  if (created.duplicate) return { status: 200, body: created };
+  const up = created.upload;
+  const nums = Array.from({ length: up.part_count }, (_, i) => i + 1);
+  const { parts } = await c.json(`/api/v1/videos/uploads/${up.id}/parts`, { body: { part_numbers: nums }, headers, env }, 200);
+  for (const p of parts) {
+    const start = (p.part_number - 1) * up.part_size;
+    const chunk = data.slice(start, Math.min(start + up.part_size, data.byteLength));
+    const put = await call(p.url, { method: "PUT", raw: chunk, csrf: false, headers: { "Content-Length": String(chunk.byteLength) }, env });
+    if (put.status !== 200) throw new Error(`part PUT failed ${put.status}: ${await put.text()}`);
+    const { etag } = (await put.json()) as { etag: string };
+    await c.json(`/api/v1/videos/uploads/${up.id}/parts/${p.part_number}`, { body: { etag, size_bytes: chunk.byteLength }, headers, env }, 204);
+  }
+  const res = await c.req(`/api/v1/videos/uploads/${up.id}/complete`, { body: {}, headers, env });
+  return { status: res.status, body: await res.json(), upload: up };
 }

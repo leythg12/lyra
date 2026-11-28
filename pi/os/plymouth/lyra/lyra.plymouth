@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=LYRA
+Description=LYRA boot logo (HDMI). The SPI touch panel shows its own splash (lyra-splash.service).
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/lyra
+ScriptFile=/usr/share/plymouth/themes/lyra/lyra.script

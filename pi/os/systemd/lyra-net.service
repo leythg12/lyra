@@ -5,8 +5,8 @@
 [Unit]
 Description=LYRA network manager (Wi-Fi + hotspot)
 Documentation=file:///opt/lyra/docs/NETWORK.md
-After=NetworkManager.service lyra-wifi-import.service
-Wants=NetworkManager.service
+After=NetworkManager.service lyra-wifi-import.service lyra-netplan-import.service lyra-apply@wifi-country.service
+Wants=NetworkManager.service lyra-apply@wifi-country.service
 Before=lyra-core.service
 StartLimitIntervalSec=0
 
@@ -14,18 +14,22 @@ StartLimitIntervalSec=0
 Type=simple
 User=lyra-net
 Group=lyra-net
-# Pi OS keeps Wi-Fi rfkill-blocked until a WLAN country is set; the hotspot uses 2.4 GHz
-# channel 6, which is allowed in every regulatory domain (including the default world domain).
-ExecStartPre=-+/usr/sbin/rfkill unblock wifi
+# Raspberry Pi OS soft-blocks Wi-Fi until a WLAN country is set. v0.3 tried `rfkill unblock` here
+# as an ignored ExecStartPre inside this sandbox - it failed ("cannot open /dev/rfkill: Operation
+# not permitted") and lyra-net still reported "ready" with a dead radio (field bug 1). The country
+# + unblock now run as root in lyra-apply@wifi-country.service (fails loudly), and lyra-net checks
+# the radio itself, reports "radio blocked" via the API/UI and re-requests the fix every minute.
 ExecStart=/usr/bin/python3 -m lyra.net
-Environment=PYTHONPATH=/opt/lyra
+Environment=PYTHONPATH=/opt/lyra/current
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
 # Hotspot credentials (generated on first boot, never in the image) + mode: 0700 / files 0600.
 StateDirectory=lyra-net
 StateDirectoryMode=0700
 RuntimeDirectory=lyra-net
-RuntimeDirectoryMode=0750
+# 0755: issue + status.json are public (console login screen, boot splash); the control
+# socket inside keeps its own 0660 / group lyra-net.
+RuntimeDirectoryMode=0755
 UMask=0077
 Restart=always
 RestartSec=3

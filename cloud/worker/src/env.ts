@@ -10,12 +10,15 @@ export interface Env {
   MAX_UPLOAD_BYTES?: string;
   PUBLIC_URL?: string;
   R2_BUCKET_NAME?: string;
+  VIDEO_MAX_BYTES?: string;
 
   // secrets
   R2_ACCOUNT_ID?: string;
   R2_ACCESS_KEY_ID?: string;
   R2_SECRET_ACCESS_KEY?: string;
   UPLOAD_TOKEN_SECRET?: string;
+  /** Bearer token for /api/v1/admin/* (release publishing). Unset = admin API answers 404. */
+  RELEASE_ADMIN_TOKEN?: string;
 }
 
 export interface Vars {
@@ -31,6 +34,13 @@ export const DEFAULT_MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 export function maxUploadBytes(env: Env): number {
   const n = Number(env.MAX_UPLOAD_BYTES);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_MAX_UPLOAD_BYTES;
+}
+
+export const DEFAULT_VIDEO_MAX_BYTES = 4 * 1024 * 1024 * 1024;
+
+export function videoMaxBytes(env: Env): number {
+  const n = Number(env.VIDEO_MAX_BYTES);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_VIDEO_MAX_BYTES;
 }
 
 export function publicUrl(env: Env): string {

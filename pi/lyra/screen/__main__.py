@@ -59,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--screenshots")
     ap.add_argument("--calibrate", action="store_true")
     ap.add_argument("--idle", type=float)
+    ap.add_argument("--render-splash", metavar="PATH",
+                    help="write the boot logo as raw RGB565 (480x320) - or PNG if PATH ends in .png - and exit")
     args = ap.parse_args(argv)
     logging.basicConfig(level=os.environ.get("LYRA_LOG_LEVEL", "INFO"),
                         format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr)
@@ -79,6 +81,9 @@ def main(argv: list[str] | None = None) -> int:
     from . import display, touch
     from .api_client import LocalApi
     from .ui import App, W, H
+
+    if args.render_splash:
+        return _render_splash(Path(args.render_splash))
 
     headless = args.headless or bool(args.screenshots)
     if headless:
@@ -128,12 +133,30 @@ def main(argv: list[str] | None = None) -> int:
         app.run()
     finally:
         try:
-            app.canvas.fill((0, 0, 0))
-            app.fb_surface.blit(app.canvas, (0, 0))
-            writer.push(app.fb_surface, force=True)
+            app.final_frame()           # "Shutting down…" / "Restarting…" / "Updating…", never a frozen UI
         except Exception:  # noqa: BLE001
             pass
         writer.close()
+    return 0
+
+
+def _render_splash(path: Path) -> int:
+    """Pre-render the early boot splash (used by lyra-splash.service and the Plymouth theme)."""
+    import pygame
+    from . import extras
+    from .ui import Fonts, W, H
+    surf = extras.render_static_splash(Fonts(), (W, H))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.suffix.lower() == ".png":
+        pygame.image.save(surf, str(path))
+    else:
+        out = pygame.Surface((W, H), 0, 16, (0xF800, 0x07E0, 0x001F, 0))
+        out.blit(surf, (0, 0))
+        data = out.get_buffer().raw
+        pitch = out.get_pitch()
+        rows = b"".join(data[y * pitch:y * pitch + W * 2] for y in range(H))
+        path.write_bytes(rows)
+    log.info("wrote %s", path)
     return 0
 
 

@@ -1,0 +1,11 @@
+# Quiet boot tokens appended to cmdline.txt by install.sh (skipped while "Verbose boot" is on:
+# /var/lib/lyra/system-requests/boot-verbose.json {"verbose": true}; lyra-apply@boot-verbose
+# removes/re-adds them). One token per line.
+quiet
+loglevel=3
+# Plymouth LYRA theme on HDMI (the SPI panel shows lyra-splash.service + lyra-screen instead)
+splash
+plymouth.ignore-serial-consoles
+# no Tux penguins, no blinking cursor
+logo.nologo
+vt.global_cursor_default=0

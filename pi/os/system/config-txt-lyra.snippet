@@ -11,3 +11,6 @@ disable_splash=1
 # connected at boot. install.sh comments out `dtoverlay=vc4-kms-v3d` (the KMS GPU driver and its
 # CMA reservation are useless on a headless box); the firmware framebuffer keeps the console.
 # Bluetooth and Wi-Fi stay enabled: no disable-bt / disable-wifi overlays, no UART remapping.
+# The HDMI framebuffer always exists (fb0), so the SPI panel is always fb1 and never receives the
+# kernel console (cmdline fbcon=map:0). The HDMI console keeps a normal login prompt.
+hdmi_force_hotplug=1

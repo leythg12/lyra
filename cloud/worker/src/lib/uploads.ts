@@ -1,11 +1,130 @@
-import type { PartUrl } from "@lyra/api-types";
+import { UPLOAD_PART_SIZE, type PartUrl, type UploadPartRecord } from "@lyra/api-types";
 import { AwsClient } from "aws4fetch";
-import type { Env } from "../env";
-import { b64url, hmacSha256, randomToken, timingSafeEqual } from "./crypto";
+import { presignedMode, type Env } from "../env";
+import { b64url, hmacSha256, newId, randomToken, timingSafeEqual } from "./crypto";
+import { ApiError } from "./http";
 import type { UploadRow } from "./rows";
-import { nowIso } from "./time";
+import { DAY, isoIn, nowIso } from "./time";
+import { fail } from "./validate";
 
 export const PART_URL_TTL_S = 15 * 60;
+export const UPLOAD_TTL_MS = 7 * DAY;
+
+// ---- shared multipart machinery (music uploads and, since v0.4, video uploads) -----------------
+
+export async function getUploadOf(db: D1Database, userId: string, id: string, kind: UploadRow["kind"]): Promise<UploadRow> {
+  const u = await db.prepare("SELECT * FROM uploads WHERE id = ?1 AND user_id = ?2 AND kind = ?3").bind(id, userId, kind).first<UploadRow>();
+  if (!u) throw new ApiError("not_found", "Upload not found");
+  return u;
+}
+
+export async function uploadParts(db: D1Database, id: string): Promise<UploadPartRecord[]> {
+  const r = await db.prepare("SELECT part_number, etag, size_bytes FROM upload_parts WHERE upload_id = ?1 ORDER BY part_number").bind(id).all<UploadPartRecord>();
+  return r.results;
+}
+
+export function assertPending(u: UploadRow): void {
+  if (u.status !== "pending") throw new ApiError("conflict", `Upload is ${u.status}`);
+  if (Date.parse(u.expires_at) <= Date.now()) throw new ApiError("conflict", "Upload has expired");
+}
+
+export function partNumberParam(raw: string, u: UploadRow): number {
+  if (!/^\d{1,5}$/.test(raw)) throw new ApiError("bad_request", "Invalid part number");
+  const n = Number(raw);
+  if (n < 1 || n > u.part_count) fail(`part_number must be 1..${u.part_count}`);
+  return n;
+}
+
+export function recordPart(db: D1Database, uploadId: string, n: number, etag: string, size: number): Promise<D1Result> {
+  return db
+    .prepare(
+      `INSERT INTO upload_parts (upload_id, part_number, etag, size_bytes) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT (upload_id, part_number) DO UPDATE SET etag = excluded.etag, size_bytes = excluded.size_bytes`,
+    )
+    .bind(uploadId, n, etag, size)
+    .run();
+}
+
+/** Start an R2 multipart upload and persist its row (mode: presigned when R2 S3 creds are set). */
+export async function createUploadRow(
+  env: Env,
+  o: { userId: string; kind: UploadRow["kind"]; filename: string; size: number; mime: string; sha256: string; format: string; metadata: string; key: string },
+): Promise<UploadRow> {
+  const mpu = await env.MUSIC.createMultipartUpload(o.key, { httpMetadata: { contentType: o.mime }, customMetadata: { sha256: o.sha256 } });
+  const now = nowIso();
+  const row: UploadRow = {
+    id: newId("upl"),
+    user_id: o.userId,
+    filename: o.filename,
+    size_bytes: o.size,
+    mime: o.mime,
+    sha256: o.sha256,
+    format: o.format,
+    metadata: o.metadata,
+    r2_key: o.key,
+    r2_upload_id: mpu.uploadId,
+    part_size: UPLOAD_PART_SIZE,
+    part_count: Math.max(1, Math.ceil(o.size / UPLOAD_PART_SIZE)),
+    status: "pending",
+    mode: presignedMode(env) ? "presigned" : "binding",
+    track_id: null,
+    created_at: now,
+    expires_at: isoIn(UPLOAD_TTL_MS),
+    kind: o.kind,
+    video_id: null,
+  };
+  await env.DB
+    .prepare(
+      `INSERT INTO uploads (id, user_id, filename, size_bytes, mime, sha256, format, metadata, r2_key, r2_upload_id,
+        part_size, part_count, status, mode, track_id, created_at, expires_at, kind)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL, ?15, ?16, ?17)`,
+    )
+    .bind(row.id, row.user_id, row.filename, row.size_bytes, row.mime, row.sha256, row.format, row.metadata, row.r2_key,
+      row.r2_upload_id, row.part_size, row.part_count, row.status, row.mode, row.created_at, row.expires_at, row.kind)
+    .run();
+  return row;
+}
+
+/** All parts present? Returns the part list for R2 `complete`, or throws 422 listing missing parts. */
+export async function requireAllParts(db: D1Database, u: UploadRow): Promise<UploadPartRecord[]> {
+  const parts = await uploadParts(db, u.id);
+  const have = new Set(parts.map((p) => p.part_number));
+  const missing: number[] = [];
+  for (let n = 1; n <= u.part_count; n++) if (!have.has(n)) missing.push(n);
+  if (missing.length) fail(`Missing parts: ${missing.slice(0, 20).join(", ")}${missing.length > 20 ? "…" : ""}`);
+  return parts;
+}
+
+export async function completeMultipart(env: Env, u: UploadRow, parts: UploadPartRecord[]): Promise<void> {
+  const mpu = env.MUSIC.resumeMultipartUpload(u.r2_key, u.r2_upload_id);
+  try {
+    await mpu.complete(parts.map((p) => ({ partNumber: p.part_number, etag: p.etag })));
+  } catch (e) {
+    throw new ApiError("conflict", `Storage rejected the multipart upload: ${String((e as Error).message ?? e).slice(0, 200)}`);
+  }
+}
+
+/** Mark an upload aborted after a failed validation, deleting the assembled object. */
+export async function rejectCompletedUpload(env: Env, u: UploadRow, code: "unsupported_media_type" | "validation_failed", msg: string): Promise<never> {
+  await env.MUSIC.delete(u.r2_key);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE uploads SET status = 'aborted' WHERE id = ?1").bind(u.id),
+    env.DB.prepare("DELETE FROM upload_parts WHERE upload_id = ?1").bind(u.id),
+  ]);
+  throw new ApiError(code, msg);
+}
+
+export async function abortUpload(env: Env, u: UploadRow): Promise<void> {
+  try {
+    await env.MUSIC.resumeMultipartUpload(u.r2_key, u.r2_upload_id).abort();
+  } catch {
+    /* already gone */
+  }
+  await env.DB.batch([
+    env.DB.prepare("UPDATE uploads SET status = 'aborted' WHERE id = ?1 AND status = 'pending'").bind(u.id),
+    env.DB.prepare("DELETE FROM upload_parts WHERE upload_id = ?1").bind(u.id),
+  ]);
+}
 
 /** Expected byte length of part `n` (1-based). Every part but the last is exactly part_size. */
 export function expectedPartSize(u: Pick<UploadRow, "size_bytes" | "part_size" | "part_count">, n: number): number {

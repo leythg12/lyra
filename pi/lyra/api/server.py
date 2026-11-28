@@ -329,7 +329,7 @@ class LocalApi:
         route("GET", "/api/bluetooth/devices", self.h_bt_devices)
         route("POST", "/api/bluetooth/(scan|pair|connect|disconnect|forget|power)", self.h_bt_action)
         route("GET", "/api/network", self.h_network)
-        route("POST", "/api/network/(scan|connect|forget|mode|radio)", self.h_network_action)
+        route("POST", "/api/network/(scan|connect|forget|mode|radio|country)", self.h_network_action)
         route("POST", "/api/network/hotspot/(start|stop|config|reveal)", self.h_hotspot_action)
         route("GET", "/api/settings", self.h_settings)
         route("PATCH", "/api/settings", self.h_settings_patch)
@@ -473,6 +473,9 @@ class LocalApi:
         if action == "mode":
             _fields(body, {"mode"}, {"mode"})
             return json_response(self._net("set_mode", mode=_str(body["mode"], "mode", 16)))
+        if action == "country":
+            _fields(body, {"country"}, {"country"})
+            return json_response(self._net("set_country", timeout=20, country=_str(body["country"], "country", 2)))
         _fields(body, {"on"}, {"on"})
         if not isinstance(body["on"], bool):
             raise ApiError(422, "validation_failed", "on must be a boolean")

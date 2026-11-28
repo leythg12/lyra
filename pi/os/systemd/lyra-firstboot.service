@@ -16,7 +16,7 @@ UMask=0027
 # '+' = run as root: make sure the state root exists and belongs to lyra before dropping to it.
 ExecStartPre=+/usr/bin/install -d -o lyra -g lyra -m 0750 /var/lib/lyra
 ExecStart=/usr/bin/python3 -m lyra.device.firstboot
-Environment=PYTHONPATH=/opt/lyra
+Environment=PYTHONPATH=/opt/lyra/current
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=LYRA_CONFIG=/etc/lyra/lyra.conf
 TimeoutStartSec=120

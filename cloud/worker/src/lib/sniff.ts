@@ -75,3 +75,33 @@ export const FORMAT_MIME: Record<string, string> = {
   oga: "audio/ogg",
   opus: "audio/ogg",
 };
+
+// ---- video (v0.4) -----------------------------------------------------------------------------
+
+export type VideoContainer = "isobmff" | "ebml";
+
+/** ISO-BMFF / QuickTime top-level atoms a file may start with (old .mov files lack `ftyp`). */
+const QT_ATOMS = ["ftyp", "moov", "mdat", "wide", "free", "skip", "pnot"];
+
+/**
+ * Container family from magic bytes: ISO-BMFF/QuickTime (mp4, mov: `ftyp` box at offset 4) or
+ * EBML (mkv, webm: 1A 45 DF A3). Codec support is the device's business (it transcodes).
+ */
+export function sniffVideo(head: Uint8Array): VideoContainer | null {
+  if (head.length >= 4 && head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) return "ebml";
+  if (ascii(head, 4, "ftyp")) return "isobmff";
+  if (head.length >= 8 && QT_ATOMS.some((a) => ascii(head, 4, a))) {
+    // QuickTime without ftyp: box size must be plausible (>= 8, or 0/1 = to-EOF / 64-bit size).
+    const size = ((head[0] << 24) | (head[1] << 16) | (head[2] << 8) | head[3]) >>> 0;
+    if (size === 0 || size === 1 || size >= 8) return "isobmff";
+  }
+  return null;
+}
+
+export const VIDEO_CONTAINER: Record<"mp4" | "mov" | "mkv" | "webm", VideoContainer> = {
+  mp4: "isobmff", mov: "isobmff", mkv: "ebml", webm: "ebml",
+};
+
+export const VIDEO_MIME: Record<"mp4" | "mov" | "mkv" | "webm", string> = {
+  mp4: "video/mp4", mov: "video/quicktime", mkv: "video/x-matroska", webm: "video/webm",
+};

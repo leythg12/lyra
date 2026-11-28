@@ -12,7 +12,7 @@ Type=simple
 User=lyra
 Group=lyra
 ExecStart=/usr/bin/python3 -m lyra.sync
-Environment=PYTHONPATH=/opt/lyra
+Environment=PYTHONPATH=/opt/lyra/current
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
 Environment=LYRA_CONFIG=/etc/lyra/lyra.conf

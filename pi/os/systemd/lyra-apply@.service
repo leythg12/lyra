@@ -1,0 +1,21 @@
+# LYRA privileged helper: applies a request written by an unprivileged LYRA service
+# (python3 -m lyra.sys.apply <what>): wifi-country | boot-verbose | ssh | timezone.
+# polkit (50-lyra.rules) lets user lyra start the instances and lyra-net only @wifi-country.
+# The @wifi-country instance is also enabled at boot (before lyra-net): it sets the regulatory
+# domain (default SA) and unblocks the Wi-Fi radio, failing loudly if that does not work
+# (field bug 1).
+[Unit]
+Description=LYRA privileged helper (%i)
+Documentation=file:///opt/lyra/docs/NETWORK.md
+After=local-fs.target
+Before=lyra-net.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -m lyra.sys.apply %i
+Environment=PYTHONPATH=/opt/lyra/current
+Environment=PYTHONDONTWRITEBYTECODE=1
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

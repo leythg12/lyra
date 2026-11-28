@@ -3,6 +3,7 @@ import { runCleanup } from "./cron";
 import type { AppEnv, Env } from "./env";
 import { requireCsrfHeader, requireUser } from "./lib/auth";
 import { ApiError, errorResponse, SECURITY_HEADERS } from "./lib/http";
+import { admin } from "./routes/admin";
 import { auth } from "./routes/auth";
 import { device } from "./routes/device";
 import { devices } from "./routes/devices";
@@ -10,6 +11,7 @@ import { library } from "./routes/library";
 import { playlists } from "./routes/playlists";
 import { tracks } from "./routes/tracks";
 import { uploadData, uploads } from "./routes/uploads";
+import { videos } from "./routes/videos";
 
 // NOTE: the entry module must only export handlers: workerd treats every named export as an
 // entrypoint and refuses to start ("Incorrect type for map entry") on plain values.
@@ -33,6 +35,7 @@ app.use("/api/*", async (c, next) => {
 app.use(`${API_PREFIX}/*`, async (c, next) => {
   const path = c.req.path;
   if (path.startsWith(`${API_PREFIX}/device/`)) return next(); // bearer auth inside the device router
+  if (path.startsWith(`${API_PREFIX}/admin/`)) return next(); // release admin token inside the admin router
   if (c.req.method === "PUT" && PART_DATA_RE.test(path)) return next(); // HMAC token in URL
   return requireCsrfHeader(c, async () => {
     if (path.startsWith(`${API_PREFIX}/auth/`)) await next(); // public endpoints + per-route requireUser
@@ -49,6 +52,8 @@ api.route("/uploads", uploads);
 api.route("/playlists", playlists);
 api.route("/devices", devices);
 api.route("/device", device);
+api.route("/videos", videos);
+api.route("/admin", admin);
 app.route(API_PREFIX, api);
 
 app.all("/api/*", () => {

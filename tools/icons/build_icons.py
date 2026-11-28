@@ -74,6 +74,8 @@ CLOUD_WEB = {
     "qr": "qr-code", "pauseCircle": "circle-pause", "playCircle": "circle-play", "history": "history",
     "import": "import", "command": "command", "arrowUp": "arrow-up", "arrowDown": "arrow-down",
     "arrowRight": "arrow-right", "dot": "circle", "hotspot": "radio-tower",
+    # v0.4 (stream A): videos section + OTA status
+    "film": "film", "lock": "lock", "unlock": "lock-open", "update": "circle-arrow-up",
 }
 
 BEGIN, END = "# BEGIN GENERATED (tools/icons/build_icons.py)", "# END GENERATED"

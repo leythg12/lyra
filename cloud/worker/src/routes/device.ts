@@ -1,4 +1,4 @@
-﻿import { ID_PATTERN, type HeartbeatResponse, type SyncChangesResponse, type SyncPlaylist } from "@lyra/api-types";
+﻿import { ID_PATTERN, type HeartbeatResponse, type LatestReleaseResponse, type SyncChangesResponse, type SyncPlaylist, type SyncVideo } from "@lyra/api-types";
 import { Hono } from "hono";
 import { publicUrl, type AppEnv, type Env } from "../env";
 import { authRateLimit, requireDevice } from "../lib/auth";
@@ -6,8 +6,9 @@ import { b64urlDecodeString, b64urlEncodeString, formatClaimCode, newClaimCode, 
 import { ApiError, clientIp, json, noContent, readJson } from "../lib/http";
 import { libraryRevision, playlistContents, refreshSmartPlaylists, REVISION_SQL } from "../lib/library";
 import { streamObject } from "../lib/objects";
-import type { CommandRow, DeviceRow, PlaylistRow, TrackRow } from "../lib/rows";
-import { commandOut, trackOut } from "../lib/serialize";
+import type { CommandRow, DeviceRow, PlaylistRow, ReleaseRow, TrackRow, VideoRow } from "../lib/rows";
+import { compare, parseLoose, parseStrict } from "../lib/semver";
+import { commandOut, releaseOut, syncVideoOut, trackOut } from "../lib/serialize";
 import { isoAgo, isoIn, MINUTE, nowIso } from "../lib/time";
 import { fail, isObject, queryInt, reqEnum, reqInt, reqString } from "../lib/validate";
 import { COMMAND_TTL_MS } from "./devices";
@@ -20,7 +21,7 @@ export const SYNC_INTERVAL_S = 300;
 const MAX_STATE_BYTES = 32 * 1024;
 
 /** next_cursor is always present (null on the last page) in Worker responses. */
-export type SyncChangesPage = SyncChangesResponse & { next_cursor: string | null };
+export type SyncChangesPage = SyncChangesResponse & { next_cursor: string | null; videos: SyncVideo[]; deleted_video_ids: string[] };
 
 function claimInfo(env: Env, code: string, expiresAt: string) {
   const display = formatClaimCode(code);
@@ -217,14 +218,14 @@ device.post("/commands/:id/ack", async (c) => {
 // ---- sync ---------------------------------------------------------------------------------------
 
 /** Opaque `next_cursor` tokens: a full-snapshot position, or the last change seq of an incremental page. */
-interface SnapshotPage { k?: "s"; r: number; ph: "t" | "p"; a: string }
+interface SnapshotPage { k?: "s"; r: number; ph: "t" | "p" | "v"; a: string }
 interface IncrementalPage { k: "i"; s: number }
 
 function decodePage(s: string): SnapshotPage | IncrementalPage {
   try {
     const v = JSON.parse(b64urlDecodeString(s)) as SnapshotPage | IncrementalPage;
     if (v.k === "i" && Number.isSafeInteger(v.s) && v.s >= 0) return v;
-    if (v.k !== "i" && typeof v.r === "number" && (v.ph === "t" || v.ph === "p") && typeof v.a === "string") return v;
+    if (v.k !== "i" && typeof v.r === "number" && (v.ph === "t" || v.ph === "p" || v.ph === "v") && typeof v.a === "string") return v;
   } catch {
     /* fallthrough */
   }
@@ -272,13 +273,14 @@ device.get("/sync/changes", async (c) => {
     const page: SnapshotPage = token && token.k !== "i" ? token : { r: rev, ph: "t", a: "" };
     let tracks: TrackRow[] = [];
     let pls: PlaylistRow[] = [];
+    let vids: VideoRow[] = [];
     let next: SnapshotPage | null = null;
     if (page.ph === "t") {
       const r = await db.prepare("SELECT * FROM tracks WHERE user_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3").bind(uid, page.a, limit + 1).all<TrackRow>();
       tracks = r.results.slice(0, limit);
       if (r.results.length > limit) next = { r: page.r, ph: "t", a: tracks[tracks.length - 1].id };
     }
-    if (!next) {
+    if (!next && page.ph !== "v") {
       const cap = limit - tracks.length;
       const after = page.ph === "p" ? page.a : "";
       if (cap === 0) {
@@ -287,6 +289,19 @@ device.get("/sync/changes", async (c) => {
         const r = await db.prepare("SELECT * FROM playlists WHERE user_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3").bind(uid, after, cap + 1).all<PlaylistRow>();
         pls = r.results.slice(0, cap);
         if (r.results.length > cap) next = { r: page.r, ph: "p", a: pls[pls.length - 1].id };
+      }
+    }
+    if (!next) {
+      // v0.4: videos come last, so the track/playlist paging of older devices is unchanged.
+      const cap = limit - tracks.length - pls.length;
+      const after = page.ph === "v" ? page.a : "";
+      if (cap === 0) {
+        const any = await db.prepare("SELECT 1 AS x FROM videos WHERE user_id = ?1 AND id > ?2 LIMIT 1").bind(uid, after).first();
+        if (any) next = { r: page.r, ph: "v", a: after };
+      } else {
+        const r = await db.prepare("SELECT * FROM videos WHERE user_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3").bind(uid, after, cap + 1).all<VideoRow>();
+        vids = r.results.slice(0, cap);
+        if (r.results.length > cap) next = { r: page.r, ph: "v", a: vids[vids.length - 1].id };
       }
     }
     if (!next) {
@@ -302,6 +317,8 @@ device.get("/sync/changes", async (c) => {
       playlists: await playlistsWithTracks(db, pls),
       deleted_playlist_ids: [],
       next_cursor: next ? encodePage({ k: "s", ...next }) : null,
+      videos: vids.map(syncVideoOut),
+      deleted_video_ids: [],
     };
     return json(resp);
   }
@@ -312,17 +329,21 @@ device.get("/sync/changes", async (c) => {
   const rows = await db
     .prepare("SELECT seq, entity, entity_id FROM changes WHERE user_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3")
     .bind(uid, after, limit + 1)
-    .all<{ seq: number; entity: "track" | "playlist"; entity_id: string }>();
+    .all<{ seq: number; entity: "track" | "playlist" | "video"; entity_id: string }>();
   const pageRows = rows.results.slice(0, limit);
   const hasMore = rows.results.length > limit;
   const cursor = pageRows.length ? pageRows[pageRows.length - 1].seq : after;
   const trackIds = [...new Set(pageRows.filter((r) => r.entity === "track").map((r) => r.entity_id))];
   const playlistIds = [...new Set(pageRows.filter((r) => r.entity === "playlist").map((r) => r.entity_id))];
-  const [tr, pr] = await db.batch<Record<string, unknown>>([
+  const videoIds = [...new Set(pageRows.filter((r) => r.entity === "video").map((r) => r.entity_id))];
+  const [tr, pr, , vr] = await db.batch<Record<string, unknown>>([
     db.prepare("SELECT * FROM tracks WHERE user_id = ?1 AND id IN (SELECT value FROM json_each(?2)) ORDER BY id").bind(uid, JSON.stringify(trackIds)),
     db.prepare("SELECT * FROM playlists WHERE user_id = ?1 AND id IN (SELECT value FROM json_each(?2)) ORDER BY id").bind(uid, JSON.stringify(playlistIds)),
     db.prepare("UPDATE devices SET sync_cursor = ?2 WHERE id = ?1 AND sync_cursor >= 0").bind(d.id, since),
+    db.prepare("SELECT * FROM videos WHERE user_id = ?1 AND id IN (SELECT value FROM json_each(?2)) ORDER BY id").bind(uid, JSON.stringify(videoIds)),
   ]);
+  const liveVideos = vr.results as unknown as VideoRow[];
+  const liveV = new Set(liveVideos.map((v) => v.id));
   const liveTracks = tr.results as unknown as TrackRow[];
   const livePls = pr.results as unknown as PlaylistRow[];
   const liveT = new Set(liveTracks.map((t) => t.id));
@@ -336,6 +357,8 @@ device.get("/sync/changes", async (c) => {
     playlists: await playlistsWithTracks(db, livePls),
     deleted_playlist_ids: playlistIds.filter((id) => !liveP.has(id)),
     next_cursor: hasMore ? encodePage({ k: "i", s: cursor }) : null,
+    videos: liveVideos.map(syncVideoOut),
+    deleted_video_ids: videoIds.filter((id) => !liveV.has(id)),
   };
   return json(resp);
 });
@@ -378,6 +401,62 @@ device.get("/playlists/:id/artwork", async (c) => {
     contentType: p.artwork_mime ?? "application/octet-stream",
     cacheControl: "private, no-store",
     extraHeaders: { "X-Artwork-Sha256": p.artwork_sha256 },
+  });
+});
+
+// ---- videos (v0.4) -------------------------------------------------------------------------------
+
+device.get("/videos/:id/file", async (c) => {
+  const uid = requireClaimed(c.get("device"));
+  const v = await c.env.DB.prepare("SELECT * FROM videos WHERE id = ?1 AND user_id = ?2").bind(c.req.param("id"), uid).first<VideoRow>();
+  if (!v) throw new ApiError("not_found", "Video not found");
+  return streamObject(c.env.MUSIC, v.r2_key, c.req.raw, {
+    etag: v.sha256,
+    contentType: v.mime,
+    cacheControl: "private, no-store",
+    size: v.size_bytes,
+    extraHeaders: { "X-Content-Sha256": v.sha256 },
+  });
+});
+
+// ---- OTA updates (v0.4) ---------------------------------------------------------------------------
+
+device.get("/updates/latest", async (c) => {
+  requireClaimed(c.get("device"));
+  const channel = reqEnum(c.req.query("channel") ?? "stable", "channel", ["stable", "beta"] as const);
+  const rawCurrent = c.req.query("current");
+  if (!rawCurrent) throw new ApiError("bad_request", "current is required");
+  const current = parseLoose(rawCurrent);
+  if (!current) throw new ApiError("bad_request", "current must be a SemVer version");
+  // beta devices also receive stable releases when they are newer.
+  const channels = channel === "beta" ? ["stable", "beta"] : ["stable"];
+  const rows = await c.env.DB
+    .prepare("SELECT * FROM releases WHERE published = 1 AND channel IN (SELECT value FROM json_each(?1))")
+    .bind(JSON.stringify(channels))
+    .all<ReleaseRow>();
+  let best: ReleaseRow | null = null;
+  for (const r of rows.results) {
+    const v = parseStrict(r.version);
+    const min = parseStrict(r.min_compatible_version);
+    if (!v || !min || compare(v, current) <= 0 || compare(min, current) > 0) continue;
+    if (!best || compare(v, parseStrict(best.version)!) > 0) best = r;
+  }
+  const resp: LatestReleaseResponse = { available: best !== null, release: best ? releaseOut(best) : null };
+  return json(resp);
+});
+
+device.get("/updates/:version/bundle", async (c) => {
+  requireClaimed(c.get("device"));
+  const version = c.req.param("version");
+  if (!parseStrict(version)) throw new ApiError("bad_request", "version must be MAJOR.MINOR.PATCH");
+  const r = await c.env.DB.prepare("SELECT * FROM releases WHERE version = ?1 AND published = 1").bind(version).first<ReleaseRow>();
+  if (!r) throw new ApiError("not_found", "Release not found");
+  return streamObject(c.env.MUSIC, r.r2_key, c.req.raw, {
+    etag: r.sha256,
+    contentType: "application/gzip",
+    cacheControl: "private, no-store",
+    size: r.size_bytes,
+    extraHeaders: { "X-Content-Sha256": r.sha256, "Content-Disposition": `attachment; filename="lyra-${r.version}.tar.gz"` },
   });
 });
 
