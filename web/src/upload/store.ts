@@ -25,13 +25,13 @@ function req<T>(r: IDBRequest<T>): Promise<T> {
   });
 }
 
-/** IndexedDB-backed resume store (keyPath = sha256). Falls back to memory if IDB is unavailable. */
-export function createIdbStore(): UploadStore {
+/** IndexedDB-backed resume store (keyPath = sha256). Falls back to memory if IDB is unavailable. Other media use their own `dbName`. */
+export function createIdbStore(dbName = DB_NAME): UploadStore {
   if (typeof indexedDB === "undefined") return createMemoryStore();
   let dbp: Promise<IDBDatabase> | null = null;
   const open = () => {
     dbp ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const r = indexedDB.open(DB_NAME, 1);
+      const r = indexedDB.open(dbName, 1);
       r.onupgradeneeded = () => {
         if (!r.result.objectStoreNames.contains(STORE)) r.result.createObjectStore(STORE, { keyPath: "sha256" });
       };

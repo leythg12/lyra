@@ -118,3 +118,26 @@ Python 3.11+ stdlib-first (apt packages allowed: list them). Every feature has u
 on Windows (`python -m unittest discover -s pi/tests -t pi`) and Linux; skip only with a clear
 reason. No emoji in UI files (`tools/lint_no_emoji.py`); icons = Lucide (`tools/icons/build_icons.py`,
 add names there and re-run with the lucide-static 1.67.0 package). Never claim hardware results.
+
+## Changes by A (cloud, LYRA Web) — clarifications and additive extensions
+* `GET /api/v1/device/updates/latest`: `current` is required (`400` if missing/not SemVer; a
+  pre-release/build suffix is accepted). Among the candidates the contract defines, the highest
+  version is returned (a device too old for the newest release gets the newest one it may install).
+  `channel` defaults to `stable`.
+* Admin: `PUT .../bundle` requires `Content-Length` (`413` above 90 MiB before reading) and answers
+  `409` for a version that is currently published (unpublish first). `POST` returns
+  `201 {release}`; no bundle `404`, sha256 mismatch `409`, `min_compatible_version` > version `422`.
+  `DELETE` returns `200 {release, purged:false}`; `?purge=1` also deletes row + bundle. Added
+  `GET /api/v1/admin/releases` (list). Admin rate limit: 30 req/min per IP.
+* Videos: extensions `.mp4 .m4v .mov .mkv .webm` (`.m4v` has `format:"mp4"`). Upload sub-routes are
+  `/api/v1/videos/uploads[/:id[/parts[/:n]]|/complete]` (same bodies as music uploads); binding-mode
+  part data uses the shared `/api/v1/uploads/:id/parts/:n/data?token=`. Also `GET /api/v1/videos/:id`.
+  `GET /api/v1/videos` → `{items, count, total_bytes, max_bytes}`, each item adds
+  `sync:{devices, synced}`. Rename body `{title}` (1–300 chars).
+* PIN: 4–8 digits. Missing/wrong `X-Lyra-Videos-Pin` ⇒ `403 forbidden`; 5 wrong PINs per user per
+  minute, then `429`. `POST /videos/pin` requires `current_pin` while a PIN is set. Device endpoints
+  are not PIN-gated.
+* Sync feed: `videos` and `deleted_video_ids` are always present (possibly empty); full snapshots
+  page tracks → playlists → videos.
+* Additive: `LibraryStats.storage_bytes`; `DeviceState.update?: {current, available?, phase?, channel?}`
+  (B: please report it in the heartbeat state; LYRA Web shows "Update x.y.z" on the Devices page).

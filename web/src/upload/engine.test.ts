@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CreateUploadRequest, PartUrl, Track, Upload, UploadPartRecord } from "@lyra/api-types";
-import { UploadEngine, aggregateProgress, splitParts } from "./engine";
+import { UploadEngine, aggregateProgress, splitParts, type EngineOptions } from "./engine";
 import { createMemoryStore } from "./store";
 import { extractEtag, normalizeEtag } from "./transport";
 import { TransportError, type PartPutRequest, type PartTransport, type UploadApi } from "./types";
@@ -87,8 +87,8 @@ function fakeTransport(behaviour?: (req: PartPutRequest, n: number) => Promise<s
 
 const hasher = vi.fn(async (f: Blob, onP: (n: number) => void) => { onP(f.size); return "a".repeat(64); });
 
-function engine(api: UploadApi, transport: PartTransport, extra: Partial<ConstructorParameters<typeof UploadEngine>[0]> = {}) {
-  return new UploadEngine({ api, transport, store: createMemoryStore(), hasher, sleep: async () => {}, retryBaseMs: 0, ...extra });
+function engine(api: UploadApi, transport: PartTransport, extra: Partial<EngineOptions> = {}) {
+  return new UploadEngine<Track>({ api, transport, store: createMemoryStore(), hasher, sleep: async () => {}, retryBaseMs: 0, ...extra });
 }
 
 describe("splitParts", () => {

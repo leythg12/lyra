@@ -268,4 +268,65 @@ The tests call the real Worker against real local D1, with every migration appli
   offline 409, delivery, ack, expiry, history, plays ingestion, cross-user;
 - **sync**: paginated full snapshot, incremental dedupe/tombstones/pagination, snapshot
   fallbacks, Range/206/304/If-Range file download, ownership, artwork headers, corrupt report;
-- **cron**: the real `scheduled()` handler.
+- **cron**: the real `scheduled()` handler;
+- **releases** (v0.4): semver order, admin 404 without secret, 401/429, streamed bundle hashing,
+  90 MB limit, sha-matched publish, immutability, unpublish/purge, channel semantics,
+  min_compatible stepping, claimed-only device access, Range/ETag/304 download;
+- **videos** (v0.4): sniffing, binding-mode multi-part upload, dedupe, storage accounting,
+  rename/delete + change log, device feed (snapshot order, incremental, tombstones), Range file,
+  per-video sync state, PIN set/require/change/remove, wrong-PIN rate limit, cross-user.
+
+## 11. v0.4: OTA releases and videos
+
+### Schema (`0003_v04_releases_videos.sql`)
+- `releases` (version PK, channel, sha256, size_bytes, r2_key, min_compatible_version,
+  requires_reboot, changelog, published, created_at, updated_at, published_at). A row appears when
+  the bundle is uploaded and is visible to devices only while `published = 1`.
+- `videos` (per user, `UNIQUE(user_id, sha256)`), `video_settings` (optional PIN hash).
+- `uploads.kind` (`track` | `video`, default `track`) and `uploads.video_id`: one multipart
+  machinery (`lib/uploads.ts`) for both; music routes filter `kind = 'track'`.
+- `changes` is rebuilt to allow `entity = 'video'` (SQLite cannot alter a CHECK). The rebuild keeps
+  every row and seq and re-seeds the AUTOINCREMENT high-water mark from
+  `max(max(seq), max(change_retention.pruned_through))`, so change seqs (library revisions) never
+  go backwards. No other table references `changes`.
+
+### R2 key layout (bucket `lyra-music`)
+| Key | Content |
+|---|---|
+| `u/<user_id>/t/<sha256>.<ext>` | audio |
+| `u/<user_id>/art/<sha256>.<jpg|png|webp>` | artwork (unchanged) |
+| `u/<user_id>/v/<sha256>.<mp4|mov|mkv|webm>` | videos (v0.4) |
+| `releases/<version>/lyra-<version>.tar.gz` | OTA bundles (v0.4) |
+
+### Releases
+Bundle PUT: `Content-Length` must be ≤ 90 MiB (Workers request-body limit is 100 MB on Free/Pro).
+The body is piped through a TransformStream that feeds `crypto.DigestStream("SHA-256")`, then a
+`FixedLengthStream` (R2 needs a known length) into `MUSIC.put`; nothing is buffered. Publishing
+requires the sha256 computed there (release.sh compares it with its local hash). Device downloads
+use `streamObject` (Range/ETag, never buffered). SemVer comparison: `lib/semver.ts`.
+
+### Videos
+Same part protocol as music (8 MiB parts, ≤ 512 parts at 4 GiB; R2 allows 10 000). Completion
+sniffs 4 KiB via a ranged read. A verified PIN is cached per isolate for 5 min (salted SHA-256 of
+the PIN bound to the stored hash) so that every video request does not cost a 100k-iteration
+PBKDF2; changing/removing the PIN invalidates it.
+
+### Environment additions
+| Name | Kind | Required | Default | Meaning |
+|---|---|---|---|---|
+| `VIDEO_MAX_BYTES` | var | no | `4294967296` | Max size per video. |
+| `RELEASE_ADMIN_TOKEN` | secret | for releases | – | Bearer token of the release admin API. Unset ⇒ `/api/v1/admin/*` is `404`. Generate with e.g. `openssl rand -base64 32`; give the same value to release.sh as `LYRA_RELEASE_TOKEN`. |
+
+### Deploy steps for v0.4 (owner, from `cloud/worker`, after `wrangler login`)
+```sh
+npm ci && npm --prefix ../../web ci
+npm test && npm run typecheck                         # all green
+npm --prefix ../../web run build                     # web/dist with the new chunk
+npx wrangler d1 migrations apply lyra-db --remote    # applies 0003_v04_releases_videos.sql (BEFORE deploy)
+npx wrangler secret put RELEASE_ADMIN_TOKEN          # paste a long random token; keep it for release.sh
+# optional: add VIDEO_MAX_BYTES = "4294967296" under [vars] in your (git-ignored) wrangler.toml
+npx wrangler deploy
+```
+Never commit `wrangler.toml` (account ids) or the token. Rollback: redeploy the previous Worker;
+the 0003 schema is additive for v0.3 code (v0.3 inserts into `changes` still satisfy the new
+CHECK; v0.3 ignores the new tables/columns).

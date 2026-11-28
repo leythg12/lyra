@@ -44,6 +44,8 @@ SCREEN = {
     "eye": "eye", "eye-off": "eye-off", "pencil": "pencil", "trash": "trash-2", "loader": "loader-circle",
     "circle-check": "circle-check", "circle-x": "circle-x", "crosshair": "crosshair", "moon": "moon",
     "smartphone": "smartphone", "thermometer": "thermometer", "hard-drive": "hard-drive", "link": "link",
+    # videos (stream C)
+    "film": "film", "rotate-cw": "rotate-cw",
 }
 
 # Local web UI served by lyra-core (vanilla JS).
@@ -54,6 +56,8 @@ LOCAL_WEB = sorted({
     "radio-tower", "check", "x", "circle-check", "circle-x", "qr-code", "lock", "eye", "eye-off", "refresh-cw",
     "search", "settings", "chevron-left", "chevron-right", "power", "triangle-alert", "info", "cloud",
     "cloud-off", "house", "library", "smartphone", "trash-2", "plus", "circle", "loader-circle", "pencil",
+    # videos (stream C)
+    "film", "upload", "rotate-ccw", "rotate-cw", "minus", "hard-drive",
 })
 
 # LYRA Web (React): Icon.tsx name -> Lucide name.

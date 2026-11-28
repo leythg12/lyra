@@ -1,13 +1,18 @@
-import { Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "@/auth/AuthContext";
 import { useDevices } from "@/api/hooks";
 import { Icon, IconButton, Logo, Spinner, type IconName } from "@/components/ui";
 import { cx, isMac } from "@/lib/misc";
+import { useRepeatKey } from "@/lib/keySequence";
 import { usePreview } from "./PreviewPlayer";
 import { featuredDevice } from "@/lib/live";
 import { Dock } from "./Dock";
 import { SearchPalette } from "./SearchPalette";
+
+// Hidden section (no route, no nav, no search entry): opened only by 5x Backspace within 3 s
+// with no text field focused. Separate lazy chunk.
+const HiddenSection = lazy(() => import("@/videos/VideosPage"));
 
 const NAV: { to: string; label: string; icon: IconName; end?: boolean }[] = [
   { to: "/", label: "Dashboard", icon: "home", end: true },
@@ -50,6 +55,8 @@ export function AppShell() {
   const preview = usePreview();
   const { data: devices } = useDevices();
   const hasDock = !!preview.track || !!featuredDevice(devices);
+  const [hiddenOpen, setHiddenOpen] = useState(false);
+  useRepeatKey(() => setHiddenOpen(true));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -118,6 +125,7 @@ export function AppShell() {
       </nav>
 
       {searchOpen && <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} />}
+      {hiddenOpen && <Suspense fallback={null}><HiddenSection onClose={() => setHiddenOpen(false)} /></Suspense>}
     </div>
   );
 }

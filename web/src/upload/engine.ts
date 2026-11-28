@@ -1,4 +1,4 @@
-import { UPLOAD_PART_SIZE, type PartUrl, type TrackMetadata, type Upload, type UploadPartRecord } from "@lyra/api-types";
+import { UPLOAD_PART_SIZE, type PartUrl, type Track, type TrackMetadata, type Upload, type UploadPartRecord } from "@lyra/api-types";
 import {
   ACTIVE_STATUSES, TERMINAL_STATUSES, TransportError,
   type ExtractedMetadata, type Hasher, type MetadataExtractor, type PartTransport, type UploadApi,
@@ -6,8 +6,8 @@ import {
 } from "./types";
 import { guessMime, validateFile, fallbackMetadata } from "./validate";
 
-export interface EngineOptions {
-  api: UploadApi;
+export interface EngineOptions<R = Track> {
+  api: UploadApi<R>;
   transport: PartTransport;
   store: UploadStore;
   hasher: Hasher;
@@ -24,6 +24,10 @@ export interface EngineOptions {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
   createObjectURL?: (b: Blob) => string | null;
+  /** File acceptance check (default: music extensions + maxFileBytes). Returns an error or null. */
+  validate?: (file: { name: string; size: number }, maxBytes: number) => string | null;
+  /** MIME sent on create (default: audio guess from the extension). */
+  mime?: (file: File) => string;
 }
 
 export interface PartRange { partNumber: number; start: number; end: number; size: number }
@@ -43,7 +47,7 @@ export function splitParts(size: number, partSize = UPLOAD_PART_SIZE): PartRange
 
 export function backoffDelay(attempt: number, base = 1000, max = 30000): number {
   const exp = Math.min(max, base * 2 ** attempt);
-  // ±20 % jitter, deterministic enough for tests when base=0
+  // Â±20 % jitter, deterministic enough for tests when base=0
   return Math.round(exp * (0.8 + Math.random() * 0.4));
 }
 
@@ -72,7 +76,7 @@ export interface ProgressSummary {
 }
 
 /** Aggregate progress over all items that will actually transfer bytes. */
-export function aggregateProgress(items: readonly UploadItem[]): ProgressSummary {
+export function aggregateProgress(items: readonly UploadItem<unknown>[]): ProgressSummary {
   let totalBytes = 0, uploadedBytes = 0, speed = 0, active = 0, queued = 0, done = 0, duplicates = 0, failed = 0;
   for (const it of items) {
     if (it.status === "duplicate") { duplicates++; continue; }
@@ -120,18 +124,18 @@ interface Runtime {
 
 let localIds = 0;
 
-export class UploadEngine {
-  private items = new Map<string, UploadItem>();
+export class UploadEngine<R = Track> {
+  private items = new Map<string, UploadItem<R>>();
   private order: string[] = [];
   private rt = new Map<string, Runtime>();
   private listeners = new Set<() => void>();
-  private snap: UploadItem[] = [];
-  private readonly o: Required<Omit<EngineOptions, "extractMetadata" | "createObjectURL">> & Pick<EngineOptions, "extractMetadata" | "createObjectURL">;
+  private snap: UploadItem<R>[] = [];
+  private readonly o: Required<Omit<EngineOptions<R>, "extractMetadata" | "createObjectURL">> & Pick<EngineOptions<R>, "extractMetadata" | "createObjectURL">;
 
-  constructor(opts: EngineOptions) {
+  constructor(opts: EngineOptions<R>) {
     this.o = {
       concurrency: 3, fileConcurrency: 1, maxRetries: 4, retryBaseMs: 1000, retryMaxMs: 30000,
-      maxFileBytes: 1024 * 1024 * 1024, sleep: defaultSleep,
+      maxFileBytes: 1024 * 1024 * 1024, sleep: defaultSleep, validate: validateFile, mime: guessMime,
       now: () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
       ...opts,
     };
@@ -139,14 +143,14 @@ export class UploadEngine {
 
   // ---- observable ------------------------------------------------------------------------
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
-  getSnapshot = (): UploadItem[] => this.snap;
+  getSnapshot = (): UploadItem<R>[] => this.snap;
   get(id: string) { return this.items.get(id); }
 
   private emit() {
     this.snap = this.order.map((id) => this.items.get(id)!).filter(Boolean);
     this.listeners.forEach((l) => l());
   }
-  private patch(id: string, p: Partial<UploadItem>) {
+  private patch(id: string, p: Partial<UploadItem<R>>) {
     const cur = this.items.get(id);
     if (!cur) return;
     this.items.set(id, { ...cur, ...p });
@@ -154,11 +158,11 @@ export class UploadEngine {
   }
 
   // ---- commands --------------------------------------------------------------------------
-  add(files: Iterable<File>): UploadItem[] {
-    const added: UploadItem[] = [];
+  add(files: Iterable<File>): UploadItem<R>[] {
+    const added: UploadItem<R>[] = [];
     for (const file of files) {
-      const err = validateFile(file, this.o.maxFileBytes);
-      const item: UploadItem = {
+      const err = this.o.validate(file, this.o.maxFileBytes);
+      const item: UploadItem<R> = {
         id: `u${++localIds}`, file, name: file.name, size: file.size,
         status: err ? "invalid" : "queued", error: err, warning: null, sha256: null,
         hashedBytes: 0, uploadedBytes: 0, partCount: 0, partsDone: 0, speed: 0, eta: null,
@@ -301,10 +305,10 @@ export class UploadEngine {
       item = this.items.get(id)!;
       const sha256 = item.sha256!;
 
-      // 2. create (or resume) the upload — duplicate short-circuits
+      // 2. create (or resume) the upload â€” duplicate short-circuits
       this.patch(id, { status: "preparing" });
       const res = await api.create({
-        filename: item.name, size_bytes: item.size, mime: guessMime(item.file), sha256, metadata: item.metadata!,
+        filename: item.name, size_bytes: item.size, mime: this.o.mime(item.file), sha256, metadata: item.metadata!,
       });
       if (signal.aborted) throw abortError();
       if (res.duplicate) {
@@ -317,7 +321,7 @@ export class UploadEngine {
       const partSize = upload.part_size || UPLOAD_PART_SIZE;
       const parts = splitParts(item.size, partSize);
 
-      // 3. reconcile completed parts: server state ∪ locally persisted (same upload id)
+      // 3. reconcile completed parts: server state âˆª locally persisted (same upload id)
       rt.completed.clear();
       for (const p of upload.uploaded_parts) rt.completed.set(p.part_number, p);
       const persisted = await store.get(sha256).catch(() => undefined);
@@ -346,7 +350,7 @@ export class UploadEngine {
       const remaining = parts.filter((p) => !rt.completed.has(p.partNumber));
       const urls = new Map<number, PartUrl>();
       const queue = remaining.slice();
-      // Part URLs are requested in batches (≤100); concurrent workers share one in-flight batch.
+      // Part URLs are requested in batches (â‰¤100); concurrent workers share one in-flight batch.
       let batchInflight: Promise<void> | null = null;
       const valid = (u: PartUrl | undefined): u is PartUrl => !!u && !(Date.parse(u.expires_at) - 30_000 <= Date.now());
       const getUrl = async (n: number, fresh: boolean): Promise<PartUrl> => {
@@ -391,7 +395,7 @@ export class UploadEngine {
             rt.inflight.delete(p.partNumber);
             if (isAbort(e) || signal.aborted) throw abortError();
             if (attempt >= this.o.maxRetries || !isRetryable(e)) throw e;
-            this.patch(id, { warning: `Part ${p.partNumber} failed, retrying (${attempt + 1}/${this.o.maxRetries})…` });
+            this.patch(id, { warning: `Part ${p.partNumber} failed, retrying (${attempt + 1}/${this.o.maxRetries})â€¦` });
             await this.o.sleep(backoffDelay(attempt, this.o.retryBaseMs, this.o.retryMaxMs), signal);
           }
         }
@@ -421,17 +425,19 @@ export class UploadEngine {
 
       // 6. artwork (non-fatal)
       const cover = rt.extracted?.cover;
-      if (cover) {
+      const putArtwork = api.putArtwork;
+      const trackId = (track as { id?: unknown } | null)?.id;
+      if (cover && putArtwork && typeof trackId === "string") {
         const mime = normalizeImageMime(cover.mime);
         if (mime && cover.data.size <= 5 * 1024 * 1024) {
           this.patch(id, { status: "artwork", track });
-          try { await api.putArtwork(track.id, cover.data, mime); }
+          try { await putArtwork(trackId, cover.data, mime); }
           catch { this.patch(id, { warning: "Uploaded, but the embedded artwork was rejected." }); }
         }
       }
       this.patch(id, { status: "done", track, uploadedBytes: item.size, speed: 0, eta: null });
     } catch (e) {
-      // A newer run (resume after pause) owns the item now — don't clobber its status.
+      // A newer run (resume after pause) owns the item now â€” don't clobber its status.
       if (rt.controller !== controller) return;
       const reason = rt.stopReason;
       if (reason === "pause") {

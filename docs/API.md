@@ -144,6 +144,76 @@ Smart playlists are materialized server-side (on create/patch/refresh and whenev
 | GET | `/device/playlists/:id/artwork` | device | image |
 | POST | `/device/sync/report` | device | `SyncReport` minus id + `{corrupt_track_ids?:string[]}` → `204` |
 
+## v0.4 additions (additive; v0.3 clients are unaffected)
+
+### Device API: OTA updates
+| Method | Path | Auth | Body / Response |
+|---|---|---|---|
+| GET | `/device/updates/latest` | device (claimed) | `?channel=stable|beta` (default `stable`) `&current=<semver>` (required; pre-release/build suffix allowed) → `{available:bool, release:{version,channel,min_compatible_version,requires_reboot,changelog,size_bytes,sha256,published_at,url:"/api/v1/device/updates/<ver>/bundle"}|null}`. Candidates: published releases on `stable` (and also `beta` when `channel=beta`) with `version > current` and `min_compatible_version <= current` (SemVer 2.0 precedence, numeric). The highest candidate is returned, so a device too old for the newest release is offered the newest release it can install. Bad `current` ⇒ `400`, bad channel ⇒ `422`, unclaimed ⇒ `403`. |
+| GET | `/device/updates/:version/bundle` | device (claimed) | bundle bytes (`application/gzip`), streamed from R2; `Range` (`206`/`416`), `If-Range`, `If-None-Match` (`304`), `ETag: "<sha256>"`, `X-Content-Sha256`. Unpublished/unknown ⇒ `404`. |
+
+### Release admin API (deployment/release.sh)
+`Authorization: Bearer <token>` where token = Worker secret `RELEASE_ADMIN_TOKEN` (client side:
+`$LYRA_RELEASE_TOKEN`), compared in constant time (SHA-256 digests). **When the secret is unset every
+`/admin/*` path answers `404 not_found` exactly like an unknown endpoint.** Wrong/missing token ⇒
+`401`. Rate limit 30 requests/min per IP (`429` + `Retry-After`). No cookie/CSRF involved.
+
+| Method | Path | Body / Response |
+|---|---|---|
+| PUT | `/admin/releases/:version/bundle` | raw bundle body, `Content-Length` required, ≤ 90 MiB (`413` otherwise, checked before reading). Streamed to R2 (`releases/<v>/lyra-<v>.tar.gz`) while the Worker computes SHA-256 (`crypto.DigestStream`) → `201 {sha256,size_bytes}`. Replacing the bundle of a published version ⇒ `409` (unpublish first). `version` must be strict `MAJOR.MINOR.PATCH` (`400`). |
+| POST | `/admin/releases/:version` | `{channel:"stable"|"beta", min_compatible_version:"X.Y.Z" (≤ version), requires_reboot:bool, changelog:string(≤20000), sha256}` → `201 {release: AdminRelease}` (publishes; re-POST updates the metadata, keeps the first `published_at`). No bundle ⇒ `404`; `sha256` ≠ the hash computed at upload ⇒ `409`. |
+| DELETE | `/admin/releases/:version` | unpublish → `200 {release, purged:false}`; `?purge=1` also deletes the row and the R2 bundle → `{purged:true}` |
+| GET | `/admin/releases` | `{items: AdminRelease[]}` newest first. `AdminRelease = Release − url + {published, created_at, updated_at}` |
+
+### Device sync feed: videos
+`GET /device/sync/changes` responses additionally carry `videos:[{id,title,filename,format,size_bytes,sha256,created_at,updated_at}]`
+and `deleted_video_ids:string[]` (always present, possibly empty; older devices ignore them; all
+existing keys and their paging are unchanged). Full snapshots page tracks, then playlists, then
+videos. Change-log entity `video` (upload complete, rename = `upsert`; delete = `delete`).
+
+| Method | Path | Auth | Body / Response |
+|---|---|---|---|
+| GET | `/device/videos/:id/file` | device (claimed, owner) | video bytes, same Range/ETag semantics as track files |
+
+### Library stats
+`GET /library/stats` gains `storage_bytes` (all stored media of the account). `total_bytes` stays music only.
+
+### Device state
+`DeviceState.update?: {current, available?: string|null, phase?, channel?}` (optional, reported by
+lyra-update via the heartbeat; LYRA Web shows it on the Devices page).
+
+### Videos (hidden section)
+> Internal documentation. The videos section is deliberately **not advertised** anywhere users can
+> see it: no navigation item, route, search entry or listing in LYRA Web. LYRA Web opens it only
+> with 5x Backspace within 3 s while no text field is focused.
+
+All under `/api/v1/videos`, cookie session + CSRF header like every user endpoint. Formats by
+extension: `.mp4 .m4v` (`mp4`), `.mov`, `.mkv`, `.webm`; at completion the first 4 KiB must sniff as
+ISO-BMFF/QuickTime (`ftyp`, or a QuickTime top-level atom) for mp4/mov or EBML (`1A45DFA3`) for
+mkv/webm, else `415` and the object is deleted. Max `VIDEO_MAX_BYTES` (default 4 GiB) ⇒ `413`.
+`Video = {id:"vid_…",title,filename,format,mime,size_bytes,sha256,created_at,updated_at}`.
+
+| Method | Path | Body / Response |
+|---|---|---|
+| GET | `/videos/lock` | `{pin_enabled}` (never needs the PIN) |
+| POST | `/videos/pin` | `{pin:"4-8 digits"|null, current_pin?}` → `{pin_enabled}`. When a PIN is set, `current_pin` is required and verified (wrong ⇒ `403`). |
+| GET | `/videos` | `{items:(Video & {sync:{devices,synced}})[], count, total_bytes, max_bytes}`; `synced` = claimed devices whose acknowledged sync cursor is past the video's last change |
+| GET | `/videos/:id` | `{video}` |
+| PATCH | `/videos/:id` | `{title}` (1–300) → `{video}` |
+| DELETE | `/videos/:id` | `204`; R2 object deleted; change `delete` |
+| POST | `/videos/uploads` | `{filename,size_bytes,sha256,mime?,title?}` → `201 {duplicate:false,upload}` / `200` resume of a pending upload / `200 {duplicate:true,video}` |
+| GET | `/videos/uploads/:id` | `{upload}` |
+| POST | `/videos/uploads/:id/parts` | `{part_numbers}` → `{parts: PartUrl[]}` (presigned R2 or binding mode; binding-mode URLs are the shared `/uploads/:id/parts/:n/data?token=`) |
+| POST | `/videos/uploads/:id/parts/:n` | `{etag,size_bytes}` → `204` |
+| POST | `/videos/uploads/:id/complete` | `{video}` (idempotent) |
+| DELETE | `/videos/uploads/:id` | abort → `204` |
+
+PIN: when enabled every endpoint above except `/lock` and `/pin` requires header
+`X-Lyra-Videos-Pin: <pin>`; missing or wrong ⇒ `403 forbidden`. The PIN is stored PBKDF2-SHA256
+hashed (`video_settings.pin_hash`). Wrong PINs are limited to 5 per user per minute; after that
+every PIN check answers `429` (with `Retry-After`) without evaluating the PIN. Music upload
+endpoints (`/uploads/:id…`) never see video uploads (`404`). Device endpoints are not PIN-gated.
+
 ## Cron
 Worker `scheduled` (every 15 min): expire claim codes, expire commands, abort uploads pending > 7 days,
 delete expired sessions, prune rate-limit rows, prune `changes` older than 90 days only if all of the user's devices have a cursor beyond them (otherwise keep).

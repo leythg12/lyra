@@ -31,6 +31,10 @@ export default function DevicesPage() {
                   {d.state?.system.cpu_temp_c != null && <span className="row gap-1"><Icon name="thermometer" size={14} />{Math.round(d.state.system.cpu_temp_c)} °C</span>}
                   {systemWarnings(d.state?.system).includes("hot") && <Badge tone="warning">Running hot</Badge>}
                   {systemWarnings(d.state?.system).includes("throttled") && <Badge tone="danger">Throttled</Badge>}
+                  {d.state?.update?.available && (
+                    <Badge tone="accent" title={`Installed ${d.state.update.current}`}><Icon name="update" size={12} /> Update {d.state.update.available}</Badge>
+                  )}
+                  {d.state?.update && !d.state.update.available && <span className="row gap-1" title="Software version"><Icon name="check" size={14} />v{d.state.update.current}</span>}
                   <span className="row gap-1 t-mono">{d.short_id}</span>
                 </div>
                 <Link to={`/devices/${encodeURIComponent(d.id)}`} className="stretched-link" aria-label={`Open ${d.name}`} />

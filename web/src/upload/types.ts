@@ -1,15 +1,22 @@
 import type {
-  CreateUploadRequest, CreateUploadResponse, PartUrl, Track, TrackMetadata, Upload, UploadPartRecord,
+  CreateUploadRequest, PartUrl, Track, TrackMetadata, Upload, UploadPartRecord,
 } from "@lyra/api-types";
 
-/** The subset of the cloud API the engine needs (injected so the engine is unit-testable). */
-export interface UploadApi {
-  create(req: CreateUploadRequest): Promise<CreateUploadResponse>;
+/** Create/resume answer; `track` is the already-stored item (a Track for music, a Video for videos). */
+export type CreateResult<R> = { duplicate: true; track: R } | { duplicate: false; upload: Upload };
+
+/**
+ * The subset of the cloud API the engine needs (injected so the engine is unit-testable).
+ * Generic over the stored item `R`: music uploads produce a Track, video uploads a Video.
+ */
+export interface UploadApi<R = Track> {
+  create(req: CreateUploadRequest): Promise<CreateResult<R>>;
   parts(uploadId: string, partNumbers: number[]): Promise<PartUrl[]>;
   recordPart(uploadId: string, partNumber: number, etag: string, sizeBytes: number): Promise<void>;
-  complete(uploadId: string): Promise<Track>;
+  complete(uploadId: string): Promise<R>;
   abort(uploadId: string): Promise<void>;
-  putArtwork(trackId: string, blob: Blob, mime: "image/jpeg" | "image/png" | "image/webp"): Promise<unknown>;
+  /** Music only (embedded cover art); omit for other media. */
+  putArtwork?(trackId: string, blob: Blob, mime: "image/jpeg" | "image/png" | "image/webp"): Promise<unknown>;
 }
 
 export interface PartPutRequest {
@@ -60,7 +67,7 @@ export type ItemStatus =
 export const ACTIVE_STATUSES: ItemStatus[] = ["hashing", "preparing", "uploading", "completing", "artwork"];
 export const TERMINAL_STATUSES: ItemStatus[] = ["invalid", "done", "duplicate", "canceled"];
 
-export interface UploadItem {
+export interface UploadItem<R = Track> {
   id: string;
   file: File;
   name: string;
@@ -81,7 +88,7 @@ export interface UploadItem {
   coverUrl: string | null;
   uploadId: string | null;
   resumed: boolean;
-  track: Track | null;
+  track: R | null;
   attempts: number;
 }
 
