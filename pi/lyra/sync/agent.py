@@ -543,6 +543,10 @@ class SyncAgent:
         due = parse_iso(row["t"]) if row and row["t"] else None
         if due is not None:
             delay = min(delay, max(5.0, (due - self.now()).total_seconds()))
+        videos = getattr(self.engine, "videos", None)
+        vdue = videos.next_due_at() if videos is not None else None
+        if vdue is not None:
+            delay = min(delay, max(5.0, (vdue - self.now()).total_seconds()))
         return delay
 
     def next_heartbeat_delay(self) -> float:
@@ -593,6 +597,9 @@ class SyncAgent:
                     pass
         try:
             removed = self.downloader.cleanup_orphan_parts()
+            videos = getattr(self.engine, "videos", None)
+            if videos is not None:
+                removed += videos.cleanup_orphan_parts()
             if removed:
                 log.info("removed %d orphan partial downloads", removed)
         except Exception:  # noqa: BLE001

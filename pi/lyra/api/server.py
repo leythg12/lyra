@@ -84,6 +84,22 @@ CSP_SVG = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'
 ROUTE_MODULES = ("routes_update", "routes_video", "routes_system")
 
 
+_CTX_CACHE: dict = {}
+
+
+def _wants_context(fn) -> bool:
+    """JSON handlers that accept ``**kw`` also get ``client_ip`` and ``headers`` (v0.4 modules)."""
+    key = getattr(fn, "__func__", fn)
+    if key not in _CTX_CACHE:
+        import inspect
+        try:
+            params = inspect.signature(fn).parameters.values()
+            _CTX_CACHE[key] = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
+        except (TypeError, ValueError):
+            _CTX_CACHE[key] = False
+    return _CTX_CACHE[key]
+
+
 class BodyStream:
     """Request body for streaming routes: ``read(n)`` returns at most the remaining bytes;
     ``length`` is the declared Content-Length (already checked against the route's limit)."""
@@ -573,7 +589,8 @@ class LocalApi:
                 if raw.strip() and ctype != "application/json":
                     raise ApiError(415, "unsupported_media_type", "Content-Type must be application/json")
                 body = parse_json_body(raw)
-            return fn(*mo.groups(), body=body, query=query) if mo.groups() else fn(body=body, query=query)
+            extra = {"client_ip": client_ip, "headers": headers} if _wants_context(fn) else {}
+            return fn(*mo.groups(), body=body, query=query, **extra)
         if path_matched:
             raise ApiError(405, "bad_request", "method not allowed")
         raise ApiError(404, "not_found", "no such endpoint")
@@ -1182,9 +1199,9 @@ class _Handler(BaseHTTPRequestHandler):
         def open_stream(max_bytes: int) -> BodyStream:
             if self.headers.get("Transfer-Encoding"):
                 raise ApiError(411, "bad_request", "chunked request bodies are not supported")
-            raw_len = (self.headers.get("Content-Length") or "").strip()
+            raw_len = (self.headers.get("Content-Length") or "").strip() or "0"   # no header = no body
             if not raw_len.isdigit():
-                raise ApiError(411, "bad_request", "Content-Length required")
+                raise ApiError(400, "bad_request", "invalid Content-Length")
             n = int(raw_len)
             if n > max_bytes:
                 raise ApiError(413, "payload_too_large", f"upload larger than {max_bytes} bytes")

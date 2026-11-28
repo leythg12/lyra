@@ -1,0 +1,22 @@
+/* Hidden Videos panel (videos.js). Reuses the app.css variables and list/card/button styles. */
+.lv-panel{position:fixed;inset:0;z-index:20;background:var(--bg);overflow-y:auto;padding-bottom:40px}
+.lv-panel[hidden]{display:none}
+.lv-top{display:flex;align-items:center;gap:8px;padding:10px 12px;position:sticky;top:0;background:rgba(10,10,11,.92);backdrop-filter:blur(12px);z-index:2;border-bottom:1px solid var(--line)}
+.lv-top h1{flex:1;margin:0;font-size:20px}
+.lv-body{max-width:720px;margin:0 auto;padding:12px 16px}
+.lv-ic{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;border-radius:50%;color:var(--fg)}
+.lv-ic:hover{background:var(--bg2)}.lv-ic .ic{width:22px;height:22px}
+.lv-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:4px 0 10px}
+.lv-upload{position:relative;overflow:hidden;cursor:pointer}
+.lv-upload input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.lv-progress{display:flex;align-items:center;gap:10px;margin:8px 0}.lv-progress[hidden]{display:none}
+.lv-progress progress{flex:1;height:10px;accent-color:var(--accent)}
+.lv-note{color:var(--muted);font-size:13px;min-height:1em;margin:6px 0}.lv-note.bad{color:var(--bad)}
+.lv-list .lv-th{width:96px;height:64px}
+.lv-list li{cursor:default}.lv-list li.dim-soft .tx b{color:var(--muted)}
+.lv-ctl{display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap}
+.lv-lock{display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:12vh;text-align:center}
+.lv-lock[hidden],.lv-main[hidden],.lv-player[hidden],.lv-music[hidden],.lv-pinform[hidden]{display:none}
+.lv-lock input{font-size:22px;letter-spacing:.4em;text-align:center;width:180px;padding:10px;border-radius:12px;border:1px solid var(--line);background:var(--bg2)}
+.lv-lockic .ic{width:40px;height:40px;color:var(--muted)}
+.lv-ask{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.lv-ask .btnrow{margin:0}

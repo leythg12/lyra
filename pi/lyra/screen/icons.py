@@ -38,6 +38,7 @@ CODEPOINTS: dict[str, int] = {
     "disc": 0xE494,  # disc-3
     "eye": 0xE0BA,  # eye
     "eye-off": 0xE0BB,  # eye-off
+    "film": 0xE0D0,  # film
     "hard-drive": 0xE0ED,  # hard-drive
     "headphones": 0xE0F1,  # headphones
     "info": 0xE0F9,  # info
@@ -62,6 +63,7 @@ CODEPOINTS: dict[str, int] = {
     "repeat": 0xE146,  # repeat
     "repeat-1": 0xE1FD,  # repeat-1
     "rotate-ccw": 0xE148,  # rotate-ccw
+    "rotate-cw": 0xE149,  # rotate-cw
     "search": 0xE151,  # search
     "settings": 0xE154,  # settings
     "shuffle": 0xE15E,  # shuffle

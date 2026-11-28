@@ -59,6 +59,11 @@ class SyncResult:
     auth_error: Optional[CloudError] = None
     network_error: bool = False
     storage_full: bool = False
+    # videos (lyra.sync.videos; not part of the cloud sync report body)
+    videos_upserted: int = 0
+    videos_deleted: int = 0
+    videos_downloaded: int = 0
+    videos_pending: int = 0
 
     @property
     def deleted(self) -> int:
@@ -81,12 +86,14 @@ class _Page:
         self.seen_playlists: set[str] = set()
         self.file_deletes: list[Path] = []
         self.art_gc = False
+        self.video_feed = False            # some page carried videos / deleted_video_ids
+        self.seen_videos: set[str] = set()
 
 
 class SyncEngine:
     def __init__(self, db: Database, client: CloudClient, paths: Paths, *,
                  downloader: Optional[Downloader] = None, local_core: Any = None,
-                 now: Clock = system_now, page_limit: int = 500):
+                 now: Clock = system_now, page_limit: int = 500, videos: Any = None):
         self.db = db
         self.client = client
         self.paths = paths
@@ -94,6 +101,14 @@ class SyncEngine:
         self.page_limit = max(1, min(500, page_limit))
         self.downloader = downloader or Downloader(db, client, paths, now=now)
         self.local_core = local_core
+        self.videos = videos
+        if videos is None:
+            try:
+                from .videos import VideoSync
+                self.videos = VideoSync(db, client, paths, now=now,
+                                        disk_usage=getattr(self.downloader, "disk_usage", None))
+            except Exception:  # noqa: BLE001 - videos must never break music sync
+                log.exception("video sync disabled")
 
     # ---- public ------------------------------------------------------------------------------
     def cursor(self) -> int:
@@ -140,6 +155,7 @@ class SyncEngine:
                 res.auth_error = stats.auth_error
             if stats.library_changed:
                 res.changed = True
+            self._download_videos(res, should_stop, should_yield)
         res.pending_downloads = self.downloader.pending_count()
         res.cursor = self.cursor()
         if not pulled:
@@ -218,6 +234,23 @@ class SyncEngine:
                 since = page["cursor"]
         raise BadResponse("too many change pages")
 
+    def _download_videos(self, res: SyncResult, should_stop: Callable[[], bool],
+                         should_yield: Optional[Callable[[], bool]]) -> None:
+        """Videos are fetched only when no music item is due (music first, always)."""
+        if self.videos is None or res.auth_error is not None or res.network_error or should_stop():
+            return
+        try:
+            if self.downloader.next_due() is None:
+                vs = self.videos.download(should_stop, should_yield)
+                res.videos_downloaded = vs.downloaded
+                res.errors.extend(vs.errors)
+                res.network_error = res.network_error or vs.network_error
+                if vs.auth_error is not None:
+                    res.auth_error = vs.auth_error
+            res.videos_pending = self.videos.pending()
+        except sqlite3.Error as e:
+            res.errors.append(clip(f"database error in video downloads: {e}"))
+
     def _apply_page(self, c: sqlite3.Connection, page: dict, ctx: _Page, res: SyncResult) -> None:
         for t in _list(page.get("tracks")):
             if self._upsert_track(c, t, ctx, res):
@@ -235,6 +268,10 @@ class SyncEngine:
             if self._delete_playlist(c, pid, ctx):
                 res.playlists_deleted += 1
                 res.changed = True
+        if self.videos is not None:
+            up, dl = self.videos.apply_page(c, page, ctx, res.errors)
+            res.videos_upserted += up
+            res.videos_deleted += dl
 
     def _reconcile(self, c: sqlite3.Connection, ctx: _Page, res: SyncResult) -> None:
         """Full snapshot: every cloud-sourced entity absent from it was deleted in the cloud."""
@@ -254,6 +291,8 @@ class SyncEngine:
             elif self._delete_playlist(c, pid, ctx):
                 res.playlists_deleted += 1
                 res.changed = True
+        if self.videos is not None:
+            res.videos_deleted += self.videos.reconcile(c, ctx)
 
     def _after_commit(self, ctx: _Page) -> None:
         for p in ctx.file_deletes:

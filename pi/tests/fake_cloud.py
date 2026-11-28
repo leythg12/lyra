@@ -61,6 +61,9 @@ class FakeCloud:
         self.track_art: dict[str, tuple[bytes, str]] = {}
         self.playlists: dict[str, dict] = {}
         self.playlist_art: dict[str, tuple[bytes, str]] = {}
+        self.videos: dict[str, dict] = {}            # video feed (stream C)
+        self.video_blobs: dict[str, bytes] = {}
+        self.send_video_feed = True                  # False = an old cloud without video keys
         self.changes: list[tuple[int, str, str]] = []
         self.seq = 0
         self.min_retained_seq = 0
@@ -182,6 +185,31 @@ class FakeCloud:
             self.playlist_art.pop(pid, None)
             self._log("playlist", pid)
 
+    # ---- videos (stream C) ----------------------------------------------------------------
+    def add_video(self, content: bytes, *, title: str = "Clip", fmt: str = "mp4",
+                  filename: Optional[str] = None, video_id: Optional[str] = None) -> dict:
+        with self.lock:
+            vid = video_id or _rid("vid_")
+            now = _iso()
+            v = {"id": vid, "title": title, "filename": filename or f"{title}.{fmt}", "format": fmt,
+                 "size_bytes": len(content), "sha256": sha(content), "created_at": now, "updated_at": now}
+            self.videos[vid] = v
+            self.video_blobs[vid] = content
+            self._log("video", vid)
+            return dict(v)
+
+    def update_video(self, vid: str, **fields: Any) -> dict:
+        with self.lock:
+            self.videos[vid].update(fields, updated_at=_iso())
+            self._log("video", vid)
+            return dict(self.videos[vid])
+
+    def delete_video(self, vid: str) -> None:
+        with self.lock:
+            self.videos.pop(vid, None)
+            self.video_blobs.pop(vid, None)
+            self._log("video", vid)
+
     def prune_changes(self, upto_seq: int) -> None:
         with self.lock:
             self.changes = [c for c in self.changes if c[0] > upto_seq]
@@ -253,6 +281,8 @@ class FakeCloud:
                 _, off, h = token.split(":")
                 offset, snap_head = int(off), int(h)
             items = [("track", k) for k in sorted(self.tracks)] + [("playlist", k) for k in sorted(self.playlists)]
+            if self.send_video_feed:
+                items += [("video", k) for k in sorted(self.videos)]
             page = items[offset:offset + limit]
             has_more = offset + limit < len(items)
             body = self._body(page, full=True)
@@ -273,8 +303,17 @@ class FakeCloud:
     def _body(self, entities: list[tuple[str, str]], full: bool) -> dict:
         b: dict[str, Any] = {"full": full, "tracks": [], "deleted_track_ids": [], "playlists": [],
                              "deleted_playlist_ids": []}
+        if self.send_video_feed:
+            b["videos"], b["deleted_video_ids"] = [], []
         for ent, eid in entities:
-            if ent == "track":
+            if ent == "video":
+                if not self.send_video_feed:
+                    continue
+                if eid in self.videos:
+                    b["videos"].append(dict(self.videos[eid]))
+                else:
+                    b["deleted_video_ids"].append(eid)
+            elif ent == "track":
                 if eid in self.tracks:
                     b["tracks"].append(self.public_track(self.tracks[eid]))
                 else:
@@ -400,6 +439,12 @@ def _make_handler(cloud: FakeCloud):
             m = re.fullmatch(r"/device/tracks/([^/]+)/file", route)
             if method == "GET" and m:
                 return self._file(m.group(1))
+            m = re.fullmatch(r"/device/videos/([^/]+)/file", route)
+            if method == "GET" and m:
+                v = cloud.videos.get(m.group(1))
+                if v is None:
+                    return self._err(404, "not_found")
+                return self._serve(m.group(1), cloud.video_blobs[m.group(1)], "video/mp4", v["sha256"])
             m = re.fullmatch(r"/device/(tracks|playlists)/([^/]+)/artwork", route)
             if method == "GET" and m:
                 store = cloud.track_art if m.group(1) == "tracks" else cloud.playlist_art
@@ -468,6 +513,10 @@ def _make_handler(cloud: FakeCloud):
             data = cloud.blobs.get(tid)
             if data is None:
                 return self._err(404, "not_found")
+            return self._serve(tid, data, cloud.tracks[tid].get("mime", "application/octet-stream"),
+                               cloud.tracks[tid]["sha256"])
+
+        def _serve(self, tid: str, data: bytes, mime: str, etag: str) -> None:
             wrong = cloud.wrong_bytes.get(tid, 0)
             if tid in cloud.wrong_bytes and (wrong is None or wrong > 0):
                 data = bytes([data[0] ^ 0xFF]) + data[1:]
@@ -491,9 +540,9 @@ def _make_handler(cloud: FakeCloud):
                 status = 206
             chunk = data[start:]
             self.send_response(status)
-            self.send_header("Content-Type", cloud.tracks[tid].get("mime", "application/octet-stream"))
+            self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(chunk)))
-            self.send_header("ETag", f"\"{cloud.tracks[tid]['sha256']}\"")
+            self.send_header("ETag", f"\"{etag}\"")
             self.send_header("Accept-Ranges", "bytes")
             if status == 206:
                 self.send_header("Content-Range", f"bytes {start}-{size - 1}/{size}")

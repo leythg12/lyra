@@ -1,0 +1,63 @@
+# LYRA video: transcoder queue (ffmpeg, nice/ionice) + panel video player (frames to the SPI
+# framebuffer, audio to the current LYRA output) + control socket for lyra-core
+# (/run/lyra-video/control.sock, 0660 group lyra). See docs/VIDEO.md.
+[Unit]
+Description=LYRA video (transcoder + panel video player)
+Documentation=file:///opt/lyra/current/docs/VIDEO.md
+After=lyra-core.service bluealsa.service sound.target systemd-udev-settle.service
+Wants=lyra-core.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=lyra
+Group=lyra
+# video: /dev/fbN (panel / HDMI); audio: ALSA jack; bluetooth: bluez-alsa D-Bus PCM access.
+SupplementaryGroups=video audio bluetooth
+ExecStart=/usr/bin/python3 -m lyra.video
+Environment=PYTHONPATH=/opt/lyra/current
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+Environment=LYRA_CONFIG=/etc/lyra/lyra.conf
+Environment=HOME=/var/lib/lyra
+# pygame renders the overlay off-screen only; SDL must never open an audio device.
+Environment=SDL_VIDEODRIVER=dummy
+Environment=SDL_AUDIODRIVER=dummy
+Environment=PYGAME_HIDE_SUPPORT_PROMPT=1
+WorkingDirectory=/var/lib/lyra
+RuntimeDirectory=lyra-video
+RuntimeDirectoryMode=0750
+UMask=0027
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+# The daemon itself stays light; ffmpeg children run at nice 19 / ionice idle for transcoding.
+# Playback decoders inherit the unit's normal priority.
+MemoryMax=320M
+OOMScoreAdjust=300
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/lyra
+DevicePolicy=closed
+DeviceAllow=char-fb rw
+DeviceAllow=char-alsa rw
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+# AF_UNIX: control socket + D-Bus (bluez-alsa); AF_INET(6): loopback HTTP to lyra-core.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

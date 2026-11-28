@@ -2220,7 +2220,7 @@ class App:
             if now - last_second >= 1.0:
                 last_second = now
                 self._read_update_state()
-                if self.video_active:
+                if self.connected:          # also notices a video started from the web UI (throttled there)
                     v = self._videos()
                     if v is not None:
                         v.poll(self)

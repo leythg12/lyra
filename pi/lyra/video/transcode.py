@@ -92,6 +92,11 @@ def run_process(cmd: list[str], *, on_line: Optional[Callable[[str], None]] = No
         p.kill()
         rc = p.wait()
     t.join(timeout=2)
+    for s in (p.stdout, p.stderr):
+        try:
+            s.close()
+        except (OSError, AttributeError):
+            pass
     return RunResult(rc, "\n".join(out), b"".join(err_tail).decode("utf-8", "replace")[-4096:])
 
 
@@ -364,6 +369,9 @@ class Transcoder:
             finally:
                 with self._lock:
                     self._proc = None
+            if store.get(vid) is None:            # deleted meanwhile (its files went with it)
+                tmp_out.unlink(missing_ok=True)
+                return "discarded"
             if res.returncode != 0 or not tmp_out.is_file() or tmp_out.stat().st_size == 0:
                 tmp_out.unlink(missing_ok=True)
                 store.mark_failed(vid, f"ffmpeg failed: {_tail(res.stderr) or 'exit code %d' % res.returncode}")

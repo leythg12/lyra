@@ -141,3 +141,13 @@ add names there and re-run with the lucide-static 1.67.0 package). Never claim h
   page tracks → playlists → videos.
 * Additive: `LibraryStats.storage_bytes`; `DeviceState.update?: {current, available?, phase?, channel?}`
   (B: please report it in the heartbeat state; LYRA Web shows "Update x.y.z" on the Devices page).
+
+## Changes by C (videos), wired by the lead
+* Extra local routes: `POST /api/videos/player/music {resume:bool}` (resume or leave the music
+  paused after a video), `GET|PATCH /api/videos/settings` (A/V offset, max upload size).
+* PIN token: header `X-Lyra-Videos-Token` (JSON GET handlers also accept `?t=`); 15 min sliding.
+* server.py (lead): JSON handlers declaring `**kw` receive `client_ip` and `headers`; raw routes
+  without a Content-Length get an empty body (so `DELETE /api/videos/<id>` needs no `{}`).
+* lyra-screen calls `lyra.screen.videos.poll(app)` every second while lyra-core answers (the
+  module throttles itself), so a video started from the web UI takes over the panel.
+* Docs: docs/VIDEO.md.
