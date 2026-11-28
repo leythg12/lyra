@@ -68,6 +68,25 @@ sheet on iOS/Android/Windows), join from hotspot + wrong-password fallback, jack
 fixed asound.conf, BT → jack → BT switching, touchscreen icon font legibility, lyra-net RAM.
 Checklist: docs/NETWORK.md "Test on the device".
 
+## v0.4.0 — OTA, field fixes, boot splash, night clock, SSH, hidden videos (branch `feature/v0.4-ota`, 2026-11-29)
+Built by the lead + 3 subagents (A cloud/web, B updater, C videos); contracts in docs/V04_CONTRACTS.md.
+* Wi-Fi field bugs 1-8 fixed with tests (docs/NETWORK.md "v0.4 field fixes"): root country/rfkill
+  helper that fails loudly (default SA), explicit NM profiles with key-mgmt from the scan, Imager/netplan
+  adoption, attempt-scoped errors, external-activation grace, `lyra-wifi` console tool + HDMI login
+  info, lyra-screen only with a panel, scan list with security/band.
+* Signed OTA (Ed25519): lyra-update, release layout /opt/lyra/releases + current/previous, health check
+  + automatic rollback, power-loss + self-update safe, online/web upload/USB, `release.sh`/`keygen.sh`,
+  Debian security updates via unattended-upgrades (no automatic reboot). docs/UPDATES.md.
+* Boot: early panel logo, splash with status, 2-minute error screen, shutdown/update splash, quiet
+  boot, Plymouth on HDMI, console off the panel, Verbose boot toggle. Idle clock, night mode,
+  Display + System settings (touch + web), SSH toggle (off by default).
+* Hidden video section (easter egg, NOT access control): 5 taps on Settings / 5x Backspace; ffmpeg
+  transcode, SPI player, cloud upload + sync. docs/VIDEO.md.
+* Test release v0.4.1 built and signed locally (`release/v0.4.1-test`, tag v0.4.1, not uploaded).
+* Tests (2026-11-29): Pi 540 OK (Windows 3.11 venv, 7 skipped), 530 OK on WSL (26 skipped) and in the
+  release run; worker 69/69; web 67/67; emoji lint clean. NOT tested on hardware: boot timings, panel
+  fps, SPI clock, backlight, audio/Bluetooth with video, OTA on a real device.
+
 ## Outstanding bugs
 None known in software. Simulation-only caveats (fake MPD gives every file 180 s duration;
 fake BT adapter forgets pairings across restart) — see docs/TEST_REPORT.md.
