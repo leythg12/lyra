@@ -70,6 +70,7 @@ def install_sources() -> set[str]:
     text = (INSTALL / "install.sh").read_text(encoding="utf-8")
     refs = set(re.findall(r"^\s*install_(?:file|config|optional)\s+(\S+)", text, re.M))
     refs |= set(re.findall(r"\$SRC/((?:pi|deployment|docs)/[A-Za-z0-9_./-]+)", text))
+    refs |= set(re.findall(r"\$\(resolve ((?:pi|deployment)/[A-Za-z0-9_./-]+)\)", text))   # v0.4 helper
     return {r for r in refs if "$" not in r and not r.startswith('"')}
 
 
@@ -94,7 +95,9 @@ class SystemdUnitsTest(unittest.TestCase):
                 self.assertTrue(values(s, "Unit", "Description"), "Description missing")
                 if path.suffix == ".service":
                     self.assertTrue(values(s, "Service", "ExecStart"), "ExecStart missing")
-                    if path.name != "lyra-backup.service":  # timer-activated
+                    # started by a timer, udev, another unit, the updater or as a template instance
+                    if path.name not in ("lyra-backup.service", "lyra-splash.service", "lyra-update-check.service",
+                                         "lyra-update-rollback.service", "lyra-update-usb@.service"):
                         self.assertIn("multi-user.target", values(s, "Install", "WantedBy"))
                 else:
                     self.assertTrue(values(s, "Timer", "OnCalendar"))
@@ -138,7 +141,7 @@ class SystemdUnitsTest(unittest.TestCase):
         self.assertEqual(svc["AmbientCapabilities"], "CAP_NET_BIND_SERVICE")
         self.assertEqual(svc["ReadWritePaths"], "/var/lib/lyra")
         self.assertIn("AF_UNIX", svc["RestrictAddressFamilies"].split())
-        self.assertIn("PYTHONPATH=/opt/lyra", values(s, "Service", "Environment"))
+        self.assertIn("PYTHONPATH=/opt/lyra/current", values(s, "Service", "Environment"))   # OTA layout
         self.assertIn("-+/usr/sbin/rfkill unblock bluetooth", values(s, "Service", "ExecStartPre"))
         after = " ".join(values(s, "Unit", "After"))
         for dep in ("mpd.service", "bluetooth.service", "bluealsa.service"):

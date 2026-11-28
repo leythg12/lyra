@@ -7,7 +7,8 @@
 #   options: --sha256 HEX   verify the tarball   --no-backup   --no-restart
 #
 # Preserves /var/lib/lyra (music, database, device identity and secret) and /etc/lyra/lyra.conf.
-# Takes a database backup first, keeps the previous code in /opt/lyra.prev and rolls the code back
+# Developer/git path (signed OTA bundles go through lyra-update, docs/UPDATES.md).
+# Takes a database backup first, keeps the previous release (/opt/lyra/releases/<v>) and rolls back
 # automatically if lyra-core does not come up within 60 s.
 set -euo pipefail
 # The whole script is one function: bash parses it completely before running it, so
@@ -88,10 +89,14 @@ main() {
 
     rollback() {
         warn "lyra-core did not start - rolling the code back to the previous version"
-        if [ -d "$PREFIX.prev/lyra" ]; then
-            rm -rf "$PREFIX/lyra"
-            cp -a "$PREFIX.prev/lyra" "$PREFIX/lyra"
-            cp -a "$PREFIX.prev/VERSION" "$PREFIX/VERSION" 2>/dev/null || true
+        if [ -n "${OLD_CURRENT:-}" ] && [ -d "$OLD_CURRENT" ]; then
+            # atomic: new symlink next to it, then rename over /opt/lyra/current
+            ln -sfn "$OLD_CURRENT" "$PREFIX/current.rollback"
+            mv -Tf "$PREFIX/current.rollback" "$PREFIX/current"
+            echo "$(basename "$OLD_CURRENT") (rolled back)" > "$PREFIX/VERSION"
+            if [ -f "$OLD_CURRENT/installation/install.sh" ]; then
+                bash "$OLD_CURRENT/installation/install.sh" --activate --src "$OLD_CURRENT" || warn "re-activating the old release failed"
+            fi
             systemctl daemon-reload
             systemctl restart lyra-core.service lyra-sync.service || true
             systemctl try-restart lyra-screen.service || true
@@ -107,16 +112,13 @@ main() {
 
     if [ "$BACKUP" = 1 ] && [ -f /var/lib/lyra/database/lyra.db ]; then
         log "backing up the database"
-        runuser -u lyra -- env PYTHONPATH="$PREFIX" PYTHONDONTWRITEBYTECODE=1 \
+        runuser -u lyra -- env PYTHONPATH="$PREFIX/current:$PREFIX" PYTHONDONTWRITEBYTECODE=1 \
             python3 -m lyra.tools.backup create || warn "backup failed (continuing)"
     fi
 
-    rm -rf "$PREFIX.prev"
-    if [ -d "$PREFIX/lyra" ]; then
-        mkdir -p "$PREFIX.prev"
-        cp -a "$PREFIX/lyra" "$PREFIX.prev/lyra"
-        cp -a "$PREFIX/VERSION" "$PREFIX.prev/VERSION" 2>/dev/null || true
-    fi
+    # The release layout keeps the previous release on disk; remember which one was current.
+    OLD_CURRENT="$(readlink -f "$PREFIX/current" 2>/dev/null || true)"
+    rm -rf "$PREFIX.prev"            # v0.3 leftover
 
     bash "$SRC/deployment/installation/install.sh" --update --src "$SRC"
 

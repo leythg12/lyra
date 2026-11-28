@@ -27,3 +27,8 @@ fonts-dejavu-core
 polkitd
 # Hotspot: NetworkManager's shared mode runs the dnsmasq binary itself (no dnsmasq service)
 dnsmasq-base
+# v0.4: signed OTA updates (Ed25519), Debian security updates, boot splash on HDMI, video transcoding
+python3-cryptography
+unattended-upgrades
+plymouth
+ffmpeg
